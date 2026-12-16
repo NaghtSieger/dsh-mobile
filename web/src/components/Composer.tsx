@@ -596,6 +596,10 @@ export const Composer: React.FC<ComposerProps> = ({
   useEffect(() => {
     const el = textareaRef.current;
     if (!el) return;
+    if (!text) {
+      el.style.height = '30px';
+      return;
+    }
     el.style.height = '30px';
     el.style.height = `${Math.min(136, Math.max(30, el.scrollHeight))}px`;
   }, [text]);
@@ -1329,7 +1333,20 @@ export const Composer: React.FC<ComposerProps> = ({
     permissionPresets.find((p) => p.active);
   const permissionLabel =
     activePermissionPreset?.name || session?.permissionPresetId || '';
+  const compactPermissionLabel =
+    permissionLabel === 'danger-full-access'
+      ? 'Full'
+      : permissionLabel === 'workspace-write'
+        ? 'Write'
+        : permissionLabel === 'read-only'
+          ? 'Read'
+          : permissionLabel;
   const dshStatusLabel = planActive
+    ? planAwaitingReview
+      ? 'Plan · 待评审'
+      : 'Plan'
+    : compactPermissionLabel || '默认权限';
+  const dshStatusFullLabel = planActive
     ? planAwaitingReview
       ? 'Plan · 待评审'
       : 'Plan'
@@ -2221,14 +2238,14 @@ export const Composer: React.FC<ComposerProps> = ({
               type="button"
               onClick={onOpenModelSheet}
               disabled={!canInteract}
-              aria-label={`查看 DSH 计划模式与权限预设（当前：${dshStatusLabel}）`}
-              title={`DSH 计划模式 / 权限预设: ${dshStatusLabel}`}
+              aria-label={`查看 DSH 计划模式与权限预设（当前：${dshStatusFullLabel}）`}
+              title={`DSH 计划模式 / 权限预设: ${dshStatusFullLabel}`}
               style={
                 planActive
                   ? { color: 'var(--g-cyan)', borderColor: 'var(--g-cyan-ring)' }
                   : { borderColor: 'var(--g-rule-2)' }
               }
-              className="g-ghost h-6 px-1.5 rounded-full border flex items-center gap-1 text-[10px] font-mono font-semibold shrink-0 max-w-[150px] disabled:opacity-50"
+              className="g-ghost h-6 px-1.5 rounded-full border flex items-center gap-1 text-[10px] font-mono font-semibold shrink min-w-0 max-w-[92px] sm:max-w-[150px] disabled:opacity-50"
             >
               <span className="truncate">{dshStatusLabel}</span>
             </button>

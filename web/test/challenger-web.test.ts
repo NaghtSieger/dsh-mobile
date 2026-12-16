@@ -235,7 +235,7 @@ test('Track 5 ENDLINK PWA Service Worker, Manifest, Viewport, iOS adaptive shell
   const repoRoot = path.resolve(import.meta.dirname, '..', '..');
 
   const swJs = fs.readFileSync(path.join(repoRoot, 'web/public/sw.js'), 'utf8');
-  assert.ok(swJs.includes("const CACHE_NAME = 'endlink-shell-v5'"), 'sw.js must use the ENDLINK v5 shell cache');
+  assert.ok(swJs.includes("const CACHE_NAME = 'endlink-shell-v6'"), 'sw.js must use the ENDLINK v6 shell cache');
   assert.ok(swJs.includes('ENDLINK'), 'sw.js must use ENDLINK branding');
   assert.ok(swJs.includes('./icons/icon-192.png'), 'sw.js must precache icon-192.png');
   assert.ok(swJs.includes('approvalId: payload.approvalId'), 'sw.js must preserve approvalId in notification data');
@@ -258,6 +258,7 @@ test('Track 5 ENDLINK PWA Service Worker, Manifest, Viewport, iOS adaptive shell
     'web/index.html must use ENDLINK apple-mobile-web-app-title',
   );
   assert.ok(indexHtml.includes('./manifest.webmanifest?v=4'), 'web/index.html must link the v4 ENDLINK manifest');
+  assert.ok(indexHtml.includes('maximum-scale=1.0'), 'web/index.html must prevent iOS input focus auto-zoom');
   assert.ok(!indexHtml.includes('user-scalable=no'), 'web/index.html must not block pinch-zoom');
 
   const indexCss = fs.readFileSync(path.join(repoRoot, 'web/src/index.css'), 'utf8');

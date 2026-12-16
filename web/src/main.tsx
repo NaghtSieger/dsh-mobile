@@ -6,6 +6,32 @@ import './index.css';
 
 let safeAreaProbeEl: HTMLDivElement | null = null;
 let nativeKeyboardHeight = 0;
+let hadSoftKeyboardInCurrentFocus = false;
+let allowPwaAccessoryBar = false;
+let lastFocusOutAt = 0;
+let focusSyncTimers: number[] = [];
+let accessoryBarTimer: number | null = null;
+let vvScrollRaf = 0;
+
+function clearFocusTimers(): void {
+  for (const id of focusSyncTimers) {
+    window.clearTimeout(id);
+  }
+  focusSyncTimers = [];
+  if (accessoryBarTimer !== null) {
+    window.clearTimeout(accessoryBarTimer);
+    accessoryBarTimer = null;
+  }
+}
+
+function scheduleViewportSyncs(delaysMs: number[]): void {
+  for (const ms of delaysMs) {
+    const id = window.setTimeout(() => {
+      syncAppViewportHeight();
+    }, ms);
+    focusSyncTimers.push(id);
+  }
+}
 
 function isEditableElement(el: Element | null): boolean {
   if (!el) return false;
@@ -65,19 +91,48 @@ function syncAppViewportHeight(): void {
       : Math.min(window.screen.width, window.screen.height);
   const baseH = isLegacyTranslucentWebClip ? Math.max(rawInnerH, screenH) : rawInnerH;
 
-  const vvDelta = vv ? Math.max(0, Math.round(rawInnerH - vv.height)) : 0;
-  const vvShrank = vvDelta >= 24;
+  const vvScale = vv && vv.scale > 0 ? vv.scale : 1;
+  const isZoomed = vvScale > 1.02;
+  // Normalize visualViewport height back to layout pixels so pinch/auto-zoom never mimics a soft keyboard.
+  const effectiveVvH = vv ? Math.round(vv.height * vvScale) : rawInnerH;
+  const vvDelta = vv ? Math.max(0, Math.round(rawInnerH - effectiveVvH)) : 0;
+  let editableFocused = isEditableElement(document.activeElement);
+
+  // Real mobile soft keyboards reduce viewport height by >= 140pt; ignore small Safari bar jitters.
+  // After focusout settles (>= 360ms with no editable focus), never stay pinned to a stale WebKit vv.height.
+  const focusOutSettled = !editableFocused && lastFocusOutAt > 0 && Date.now() - lastFocusOutAt >= 360;
+  const vvShrank = !isZoomed && !focusOutSettled && vvDelta >= 100 && (editableFocused || vvDelta >= 150);
+
+  if (editableFocused && vvShrank) {
+    hadSoftKeyboardInCurrentFocus = true;
+    allowPwaAccessoryBar = false;
+  } else if (hadSoftKeyboardInCurrentFocus && !vvShrank && editableFocused) {
+    // Software keyboard was dismissed by the user (hide key / swipe down) while WebKit left focus on the input.
+    hadSoftKeyboardInCurrentFocus = false;
+    allowPwaAccessoryBar = false;
+    if (document.activeElement instanceof HTMLElement) {
+      document.activeElement.blur();
+    }
+    editableFocused = false;
+  }
+
   const keyboardOpen = vvShrank || (isNative && nativeKeyboardHeight > 0);
-  const editableFocused = isEditableElement(document.activeElement);
   // On iOS 26/27 Standalone PWA with hardware keyboard (or collapsed soft keyboard), iOS renders a ~58pt
   // floating Liquid Glass input accessory bar (^ v ✓) over the bottom edge without resizing visualViewport.
-  const pwaAccessoryBarOverlay = isStandalone && isIosTouch && editableFocused && !vvShrank;
+  // Only lift when a genuine hardware-keyboard focus persists without ever shrinking visualViewport.
+  const pwaAccessoryBarOverlay =
+    isStandalone && isIosTouch && editableFocused && !vvShrank && allowPwaAccessoryBar && !hadSoftKeyboardInCurrentFocus;
 
   const targetH = vvShrank && vv ? Math.round(vv.height) : Math.round(baseH);
+  const offsetTop =
+    keyboardOpen && !isZoomed && !isLegacyTranslucentWebClip && vv && vv.offsetTop > 0
+      ? Math.round(vv.offsetTop)
+      : 0;
   const nativeKbNeedsOffset = isNative && nativeKeyboardHeight > 0 && !vvShrank;
   const kbH = nativeKbNeedsOffset ? nativeKeyboardHeight : vvShrank ? vvDelta : 0;
 
   document.documentElement.style.setProperty('--app-height', targetH > 0 ? `${targetH}px` : '100dvh');
+  document.documentElement.style.setProperty('--app-offset-top', `${offsetTop}px`);
   document.documentElement.style.setProperty('--kb-height', `${kbH}px`);
   document.documentElement.classList.toggle('is-standalone', isStandalone);
   document.documentElement.classList.toggle('is-native-app', isNative);
@@ -93,7 +148,11 @@ function syncAppViewportHeight(): void {
   window.dispatchEvent(new CustomEvent('agy:viewport-sync', { detail: { isLegacyTranslucentWebClip } }));
 
   // Prevent iOS Safari / WebView from leaving the document scrolled down when soft keyboard opens/closes
-  if (vv && vv.offsetTop > 0 && window.scrollY > 0) {
+  if (!keyboardOpen) {
+    if (window.scrollY > 0 || (vv && vv.offsetTop > 0)) {
+      window.scrollTo(0, 0);
+    }
+  } else if (window.scrollY > 0) {
     window.scrollTo(0, 0);
   }
 }
@@ -121,17 +180,35 @@ window.addEventListener('agy:native-keyboard', ((ev: CustomEvent<{ height?: numb
   syncAppViewportHeight();
 }) as EventListener);
 document.addEventListener('focusin', () => {
+  clearFocusTimers();
+  lastFocusOutAt = 0;
+  hadSoftKeyboardInCurrentFocus = false;
+  allowPwaAccessoryBar = false;
   syncAppViewportHeight();
-  window.setTimeout(syncAppViewportHeight, 80);
-  window.setTimeout(syncAppViewportHeight, 280);
+  scheduleViewportSyncs([60, 180, 340, 520]);
+  accessoryBarTimer = window.setTimeout(() => {
+    accessoryBarTimer = null;
+    if (isEditableElement(document.activeElement) && !hadSoftKeyboardInCurrentFocus) {
+      allowPwaAccessoryBar = true;
+      syncAppViewportHeight();
+    }
+  }, 360);
 });
 document.addEventListener('focusout', () => {
-  window.setTimeout(syncAppViewportHeight, 80);
-  window.setTimeout(syncAppViewportHeight, 240);
+  clearFocusTimers();
+  hadSoftKeyboardInCurrentFocus = false;
+  allowPwaAccessoryBar = false;
+  lastFocusOutAt = Date.now();
+  syncAppViewportHeight();
+  scheduleViewportSyncs([60, 180, 380, 560, 820]);
 });
 window.visualViewport?.addEventListener('resize', syncAppViewportHeight);
 window.visualViewport?.addEventListener('scroll', () => {
-  if (window.scrollY > 0) window.scrollTo(0, 0);
+  if (vvScrollRaf) return;
+  vvScrollRaf = window.requestAnimationFrame(() => {
+    vvScrollRaf = 0;
+    syncAppViewportHeight();
+  });
 });
 
 // Register Service Worker for offline shell + iOS 16.4+ Web Push (PWA/browser only, not Capacitor)

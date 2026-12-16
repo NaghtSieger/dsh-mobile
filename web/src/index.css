@@ -10,8 +10,7 @@
 html,
 body {
   width: 100%;
-  min-height: 100vh;
-  min-height: 100dvh;
+  min-height: var(--app-height, 100dvh);
   height: var(--app-height, 100dvh);
   margin: 0;
   padding: 0;
@@ -20,9 +19,15 @@ body {
      slicing the bottom dock horizontally in half! */
   overflow-x: clip;
   overscroll-behavior: none;
-  background: #07090d;
+  background: var(--g-canvas, #07090d);
   font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Hiragino Sans GB", "Segoe UI", Roboto, sans-serif;
   -webkit-font-smoothing: antialiased;
+}
+
+.is-keyboard-open,
+.is-keyboard-open body {
+  min-height: 0;
+  height: var(--app-height, 100dvh);
 }
 
 #root {
@@ -453,7 +458,7 @@ body {
   background: var(--g-canvas);
   color: var(--g-ink-1);
   position: fixed;
-  top: 0;
+  top: var(--app-offset-top, 0px);
   left: 0;
   right: 0;
   width: 100%;
@@ -464,6 +469,7 @@ body {
 .is-legacy-pwa-blur .g-root {
   /* Legacy black-translucent WebClips clip position:fixed at innerHeight (873pt) while normal flow renders full 932pt */
   position: relative;
+  top: 0;
 }
 
 /* Drifting Volumetric Ambient Light Orbs */
