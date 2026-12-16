@@ -1,5 +1,5 @@
 /* ENDLINK Service Worker — Offline Shell + iOS 16.4+ / Android Web Push + Interactive Approval Actions */
-const CACHE_NAME = 'endlink-shell-v2';
+const CACHE_NAME = 'endlink-shell-v3';
 const APP_SHELL = [
   './',
   './index.html',

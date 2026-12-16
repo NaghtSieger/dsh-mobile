@@ -13,13 +13,9 @@
     <meta name="mobile-web-app-capable" content="yes" />
     <meta name="format-detection" content="telephone=no" />
     <title>ENDLINK · DeepSeek Harness</title>
-    <link rel="manifest" href="./manifest.webmanifest?v=2" />
-    <link rel="icon" type="image/png" sizes="192x192" href="./icons/icon-light-192.png?v=2" media="(prefers-color-scheme: light)" />
-    <link rel="icon" type="image/png" sizes="192x192" href="./icons/icon-dark-192.png?v=2" media="(prefers-color-scheme: dark)" />
-    <link id="endlink-favicon" rel="icon" type="image/png" sizes="192x192" href="./icons/icon-dark-192.png?v=2" />
-    <link rel="apple-touch-icon" sizes="180x180" href="./icons/apple-touch-icon-light.png?v=2" media="(prefers-color-scheme: light)" />
-    <link rel="apple-touch-icon" sizes="180x180" href="./icons/apple-touch-icon-dark.png?v=2" media="(prefers-color-scheme: dark)" />
-    <link id="endlink-apple-icon" rel="apple-touch-icon" sizes="180x180" href="./icons/apple-touch-icon.png?v=2" />
+    <link rel="manifest" href="./manifest.webmanifest?v=3" />
+    <link id="endlink-favicon" rel="icon" type="image/png" sizes="192x192" href="./icons/icon-dark-192.png?v=3" />
+    <link rel="apple-touch-icon" sizes="180x180" href="./icons/apple-touch-icon-dark.png?v=3" />
     <script>
       (function () {
         try {
@@ -47,11 +43,8 @@
           root.dataset.theme = theme;
           var meta = document.querySelector('meta[name="theme-color"]');
           if (meta) meta.setAttribute('content', p.chrome);
-          var isLightIcon = p.scheme === 'light' || (!raw && isLightSys);
           var fav = document.getElementById('endlink-favicon');
-          if (fav) fav.setAttribute('href', isLightIcon ? './icons/icon-light-192.png?v=2' : './icons/icon-dark-192.png?v=2');
-          var appleIcon = document.getElementById('endlink-apple-icon');
-          if (appleIcon) appleIcon.setAttribute('href', isLightIcon ? './icons/apple-touch-icon-light.png?v=2' : './icons/apple-touch-icon-dark.png?v=2');
+          if (fav) fav.setAttribute('href', p.scheme === 'light' ? './icons/icon-light-192.png?v=3' : './icons/icon-dark-192.png?v=3');
           document.addEventListener('DOMContentLoaded', function () {
             if (document.body) {
               document.body.style.backgroundColor = p.canvas;
