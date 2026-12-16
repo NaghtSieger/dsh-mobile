@@ -1,0 +1,19 @@
+# Dependencies
+node_modules/
+
+# Build outputs
+server/dist/
+web/dist/
+ios/App/App/public/
+android/
+*.tsbuildinfo
+
+# Logs & local env/secrets
+*.log
+.env
+.env.*
+
+# macOS & Xcode user state
+.DS_Store
+**/xcuserdata/
+**/DerivedData/

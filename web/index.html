@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1.0, viewport-fit=cover, interactive-widget=resizes-content"
+    />
+    <meta name="theme-color" content="#0b0f17" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+    <meta name="apple-mobile-web-app-title" content="DSH Mobile" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="format-detection" content="telephone=no" />
+    <title>DSH Mobile · DeepSeek Harness</title>
+    <link rel="manifest" href="./manifest.webmanifest" />
+    <link rel="icon" type="image/svg+xml" href="./icons/icon.svg" />
+    <link rel="apple-touch-icon" sizes="180x180" href="./icons/apple-touch-icon.png" />
+    <script>
+      (function () {
+        try {
+          var raw = localStorage.getItem('dsh_mobile_prefs_v1') || localStorage.getItem('agy_mobile_prefs_v1');
+          var prefs = raw ? JSON.parse(raw) : {};
+          var theme = prefs.theme || 'terminal';
+          if (theme === 'agy-dark') theme = 'dsh-dark';
+          if (theme === 'agy-light') theme = 'dsh-light';
+          if (theme === 'system') {
+            var isLightSys = window.matchMedia && window.matchMedia('(prefers-color-scheme: light)').matches;
+            var lc = prefs.lightColorScheme === 'agy-light' ? 'dsh-light' : (prefs.lightColorScheme || 'archive');
+            var dc = prefs.darkColorScheme === 'agy-dark' ? 'dsh-dark' : (prefs.darkColorScheme || 'terminal');
+            theme = isLightSys ? lc : dc;
+          }
+          var palettes = {
+            terminal: { canvas: '#07090d', chrome: '#0b0f17', ink: '#f4f7fb', scheme: 'dark' },
+            archive: { canvas: '#f2eee6', chrome: '#faf7f0', ink: '#181a18', scheme: 'light' },
+            'dsh-dark': { canvas: '#0e1117', chrome: '#131720', ink: '#f1f5f9', scheme: 'dark' },
+            'dsh-light': { canvas: '#f8fafc', chrome: '#ffffff', ink: '#0f172a', scheme: 'light' }
+          };
+          var p = palettes[theme] || palettes.terminal;
+          var root = document.documentElement;
+          root.style.backgroundColor = p.chrome;
+          root.style.colorScheme = p.scheme;
+          root.dataset.theme = theme;
+          var meta = document.querySelector('meta[name="theme-color"]');
+          if (meta) meta.setAttribute('content', p.chrome);
+          document.addEventListener('DOMContentLoaded', function () {
+            if (document.body) {
+              document.body.style.backgroundColor = p.canvas;
+              document.body.style.color = p.ink;
+            }
+          });
+        } catch (_) {}
+      })();
+    </script>
+  </head>
+  <body class="m-0 p-0 bg-[#07090d] text-[#f4f7fb] antialiased">
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

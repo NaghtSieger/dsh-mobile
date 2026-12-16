@@ -1,0 +1,454 @@
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import jsQR from 'jsqr';
+import QRCode from 'qrcode';
+import { api } from '../api';
+import { isNativePlatform } from '../native';
+import { useAppStore } from '../store';
+import { copyToClipboard, encodeBase64Url, parsePairingPayload } from '../utils';
+import { IconCheck, IconClose, IconCopy, IconQr } from './Icons';
+
+type QrTab = 'scan' | 'manual' | 'show';
+
+export const QrSheet: React.FC<{ forceModal?: boolean }> = ({ forceModal = false }) => {
+  const { conn, hosts, pairInfo, saveConnection, setOverlay, refreshPairInfo, showToast } = useAppStore();
+  const nativeApp = isNativePlatform();
+
+  const [tab, setTab] = useState<QrTab>(forceModal ? 'manual' : 'scan');
+  const [serverUrl, setServerUrl] = useState(conn.serverUrl || '');
+  const [token, setToken] = useState(conn.token || '');
+  const [pasteText, setPasteText] = useState('');
+  const [connecting, setConnecting] = useState(false);
+  const [connectError, setConnectError] = useState('');
+
+  // Camera scanner state
+  const videoRef = useRef<HTMLVideoElement | null>(null);
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const streamRef = useRef<MediaStream | null>(null);
+  const rafRef = useRef<number | null>(null);
+  const lastScanRef = useRef(0);
+  const applyPairRef = useRef<(parsed: { url?: string; token?: string }) => Promise<void>>(async () => {});
+  const [cameraState, setCameraState] = useState<'idle' | 'starting' | 'active' | 'error'>('idle');
+  const [cameraError, setCameraError] = useState('');
+
+  // Show-QR canvas
+  const qrCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const [copiedUrl, setCopiedUrl] = useState(false);
+
+  useEffect(() => {
+    if (!pairInfo && conn.token) {
+      void refreshPairInfo();
+    }
+  }, [pairInfo, conn.token, refreshPairInfo]);
+
+  useEffect(() => {
+    if (forceModal) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        setOverlay(null);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [forceModal, setOverlay]);
+
+  const stopCamera = () => {
+    if (rafRef.current !== null) {
+      cancelAnimationFrame(rafRef.current);
+      rafRef.current = null;
+    }
+    if (streamRef.current) {
+      for (const track of streamRef.current.getTracks()) track.stop();
+      streamRef.current = null;
+    }
+    if (videoRef.current) {
+      videoRef.current.srcObject = null;
+    }
+    setCameraState('idle');
+  };
+
+  // Start / Stop camera when switching to scan tab
+  useEffect(() => {
+    if (tab !== 'scan') {
+      stopCamera();
+      return;
+    }
+
+    let cancelled = false;
+    const startCamera = async () => {
+      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+        setCameraState('error');
+        setCameraError('当前浏览器不支持摄像头扫码（需 HTTPS / Tailscale HTTPS 或切到「手动输入」）');
+        return;
+      }
+      setCameraState('starting');
+      setCameraError('');
+      try {
+        const stream = await navigator.mediaDevices.getUserMedia({
+          video: { facingMode: { ideal: 'environment' }, width: { ideal: 720 }, height: { ideal: 720 } },
+          audio: false,
+        });
+        if (cancelled) {
+          for (const t of stream.getTracks()) t.stop();
+          return;
+        }
+        streamRef.current = stream;
+        const video = videoRef.current;
+        if (!video) return;
+        video.srcObject = stream;
+        await video.play();
+        setCameraState('active');
+
+        const tick = (now: number) => {
+          if (cancelled || !videoRef.current || !canvasRef.current) return;
+          if (now - lastScanRef.current >= 150) {
+            lastScanRef.current = now;
+            const v = videoRef.current;
+            const c = canvasRef.current;
+            if (v.readyState === v.HAVE_ENOUGH_DATA && v.videoWidth > 0 && v.videoHeight > 0) {
+              const scale = Math.min(1, 480 / Math.max(v.videoWidth, v.videoHeight));
+              c.width = Math.round(v.videoWidth * scale);
+              c.height = Math.round(v.videoHeight * scale);
+              const ctx = c.getContext('2d', { willReadFrequently: true });
+              if (ctx) {
+                ctx.drawImage(v, 0, 0, c.width, c.height);
+                const imgData = ctx.getImageData(0, 0, c.width, c.height);
+                const code = jsQR(imgData.data, imgData.width, imgData.height, { inversionAttempts: 'attemptBoth' });
+                if (code?.data) {
+                  const parsed = parsePairingPayload(code.data);
+                  if (parsed && (parsed.token || parsed.url)) {
+                    stopCamera();
+                    void applyPairRef.current(parsed);
+                    return;
+                  }
+                }
+              }
+            }
+          }
+          rafRef.current = requestAnimationFrame(tick);
+        };
+        rafRef.current = requestAnimationFrame(tick);
+      } catch (err) {
+        if (!cancelled) {
+          setCameraState('error');
+          setCameraError(
+            err instanceof Error
+              ? `摄像头未启动：${err.message}`
+              : '摄像头访问被拒绝，请改用「手动输入」或通过 HTTPS 访问',
+          );
+        }
+      }
+    };
+
+    void startCamera();
+    return () => {
+      cancelled = true;
+      stopCamera();
+    };
+  }, [tab]);
+
+  const applyParsedPair = async (parsed: { url?: string; token?: string }) => {
+    setConnecting(true);
+    setConnectError('');
+    try {
+      const nextUrl = parsed.url !== undefined ? parsed.url : serverUrl;
+      const nextToken = parsed.token !== undefined ? parsed.token : token;
+      setServerUrl(nextUrl);
+      setToken(nextToken);
+      const ok = await saveConnection({ serverUrl: nextUrl, token: nextToken }, true);
+      if (ok) {
+        showToast('扫码配对成功，正在同步会话');
+        setOverlay(null);
+      } else {
+        setConnectError('连接验证失败，请确认服务端在线且 Token 正确');
+        setTab('manual');
+      }
+    } finally {
+      setConnecting(false);
+    }
+  };
+  applyPairRef.current = applyParsedPair;
+
+  const handleManualConnect = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setConnecting(true);
+    setConnectError('');
+    try {
+      let nextUrl = serverUrl.trim();
+      let nextToken = token.trim();
+      if (pasteText.trim()) {
+        const parsed = parsePairingPayload(pasteText);
+        if (parsed) {
+          if (parsed.url) nextUrl = parsed.url;
+          if (parsed.token) nextToken = parsed.token;
+        }
+      }
+      const ok = await saveConnection({ serverUrl: nextUrl, token: nextToken }, true);
+      if (ok) {
+        showToast('服务端连接成功，正在同步会话');
+        setOverlay(null);
+      } else {
+        setConnectError('无法验证连接，请检查服务端地址与 Token 是否正确');
+      }
+    } finally {
+      setConnecting(false);
+    }
+  };
+
+  // Build pairing URL for "show" tab
+  const pairingUrl = useMemo(() => {
+    const base =
+      pairInfo?.tailscaleHttpsUrl ||
+      pairInfo?.tailscaleUrls?.[0] ||
+      pairInfo?.lanUrls?.[0] ||
+      conn.serverUrl ||
+      window.location.origin;
+    const tok = pairInfo?.token || conn.token;
+    if (!tok) return '';
+    const payload = encodeBase64Url(JSON.stringify({ url: base, token: tok }));
+    return `${base.replace(/\/+$/, '')}/#pair=${payload}`;
+  }, [pairInfo, conn.serverUrl, conn.token]);
+
+  useEffect(() => {
+    if (tab !== 'show' || !pairingUrl || !qrCanvasRef.current) return;
+    QRCode.toCanvas(qrCanvasRef.current, pairingUrl, {
+      width: 210,
+      margin: 2,
+      color: { dark: '#07090d', light: '#f4f7fb' },
+    }).catch(() => undefined);
+  }, [tab, pairingUrl]);
+
+  return (
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-label={forceModal ? '连接 AGY 服务端' : '战术扫码与配对'}
+      className="fixed inset-0 z-50 flex flex-col justify-end"
+      style={{ background: 'var(--g-backdrop)', backdropFilter: 'blur(6px)', WebkitBackdropFilter: 'blur(6px)' }}
+    >
+      {!forceModal && <div onClick={() => setOverlay(null)} className="flex-1 anim-fade" />}
+      {forceModal && <div className="flex-1" />}
+
+      <div className="g-sheet g-cyan-beam-top border-t g-rule-2 anim-sheet max-h-[calc(var(--app-height,100dvh)-56px)] flex flex-col safe-bottom safe-x">
+        <div className="prts-stripe-cyan shrink-0" />
+        <div className="prts-halftone px-4 py-2.5 border-b g-rule flex items-center justify-between shrink-0">
+          <div className="flex items-center gap-2 relative z-10">
+            <span className="prts-inv">SCAN</span>
+            <span className="text-[14px] font-semibold g-ink-1">
+              {forceModal ? '连接 AGY 服务端' : '战术扫码与配对'}
+            </span>
+          </div>
+          {!forceModal && (
+            <button
+              type="button"
+              onClick={() => setOverlay(null)}
+              aria-label="关闭配对面板"
+              className="g-ghost w-8 h-8 flex items-center justify-center relative z-10"
+            >
+              <IconClose />
+            </button>
+          )}
+        </div>
+
+        {/* Mode Switcher */}
+        <div className="px-4 pt-3 shrink-0">
+          <div className="grid grid-cols-3 gap-1 p-0.5 r-sm g-card text-[11.5px]">
+            {(
+              [
+                ['scan', '摄像头扫码'],
+                ['manual', '手动输入'],
+                ['show', '本机配对码'],
+              ] as Array<[QrTab, string]>
+            ).map(([k, lbl]) => (
+              <button
+                key={k}
+                type="button"
+                onClick={() => setTab(k)}
+                className={`py-1.5 text-center r-xs transition ${
+                  tab === k ? 'g-card-2 font-medium g-cyan border-b border-[var(--g-cyan)]' : 'g-ink-3'
+                }`}
+              >
+                {lbl}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <div className="p-4 overflow-y-auto phone-scroll space-y-3">
+          {tab === 'scan' && (
+            <>
+              <div
+                className="g-qr-grid r-md relative h-56 border g-rule-2 flex flex-col items-center justify-center overflow-hidden"
+                style={{ background: 'radial-gradient(circle at 50% 45%, var(--g-cyan-soft), rgba(10,12,15,0.95) 72%)' }}
+              >
+                <video
+                  ref={videoRef}
+                  playsInline
+                  muted
+                  className={`absolute inset-0 w-full h-full object-cover ${cameraState === 'active' ? 'opacity-85' : 'opacity-0'}`}
+                />
+                <canvas ref={canvasRef} className="hidden" />
+
+                <span className="prts-cross absolute top-2.5 left-2.5 z-10" />
+                <span className="prts-cross absolute top-2.5 right-2.5 z-10" />
+                <span className="prts-cross absolute bottom-2.5 left-2.5 z-10" />
+                <span className="prts-cross absolute bottom-2.5 right-2.5 z-10" />
+                <span className="absolute top-2.5 left-6 text-[9.5px] font-mono tracking-[0.1em] g-cyan opacity-85 z-10">
+                  DSH:{pairInfo?.port || 47910}
+                </span>
+
+                <div className="w-40 h-40 relative overflow-hidden z-10">
+                  <span
+                    className="absolute top-0 left-0 w-4 h-4 border-t-[1.5px] border-l-[1.5px]"
+                    style={{ borderColor: 'var(--g-cyan-bright)', boxShadow: '-2px -2px 8px var(--g-cyan-glow-soft)' }}
+                  />
+                  <span
+                    className="absolute top-0 right-0 w-4 h-4 border-t-[1.5px] border-r-[1.5px]"
+                    style={{ borderColor: 'var(--g-cyan-bright)', boxShadow: '2px -2px 8px var(--g-cyan-glow-soft)' }}
+                  />
+                  <span
+                    className="absolute bottom-0 left-0 w-4 h-4 border-b-[1.5px] border-l-[1.5px]"
+                    style={{ borderColor: 'var(--g-cyan-bright)', boxShadow: '-2px 2px 8px var(--g-cyan-glow-soft)' }}
+                  />
+                  <span
+                    className="absolute bottom-0 right-0 w-4 h-4 border-b-[1.5px] border-r-[1.5px]"
+                    style={{ borderColor: 'var(--g-cyan-bright)', boxShadow: '2px 2px 8px var(--g-cyan-glow-soft)' }}
+                  />
+                  <div className="anim-scan absolute top-1 left-1 right-1">
+                    <div
+                      className="h-6 -mt-6"
+                      style={{ background: 'linear-gradient(to bottom, transparent, var(--g-cyan-glow-soft))' }}
+                    />
+                    <div
+                      className="h-[1.5px]"
+                      style={{
+                        background: 'linear-gradient(90deg, transparent, var(--g-cyan-bright), transparent)',
+                        boxShadow: '0 0 12px var(--g-cyan-glow)',
+                      }}
+                    />
+                  </div>
+                </div>
+
+                <div className="text-[11px] text-slate-200/90 mt-2.5 px-3 text-center relative z-10 bg-black/45 py-0.5 r-xs">
+                  {cameraState === 'error'
+                    ? cameraError
+                    : cameraState === 'starting'
+                      ? '正在请求后置摄像头权限...'
+                      : '对准电脑终端 `node scripts/show-qr.mjs` 生成的二维码'}
+                </div>
+              </div>
+
+              <div className="flex gap-2">
+                <button
+                  type="button"
+                  onClick={() => setTab('manual')}
+                  className="g-cta flex-1 h-9 text-[12px] font-medium"
+                >
+                  改为手动输入 Token / 链接
+                </button>
+              </div>
+            </>
+          )}
+
+          {tab === 'manual' && (
+            <form onSubmit={handleManualConnect} className="space-y-2.5 pb-10">
+              <div>
+                <label className="block text-[11px] font-mono g-ink-3 mb-1">一键粘贴配对链接 (可选)</label>
+                <input
+                  value={pasteText}
+                  onChange={(e) => {
+                    const v = e.target.value;
+                    setPasteText(v);
+                    const parsed = parsePairingPayload(v);
+                    if (parsed) {
+                      if (parsed.url) setServerUrl(parsed.url);
+                      if (parsed.token) setToken(parsed.token);
+                    }
+                  }}
+                  placeholder="https://xxx.ts.net/#pair=... 或 JSON"
+                  className="w-full px-2.5 py-2 r-sm g-card text-[12px] font-mono g-ink-1 outline-none focus:border-[var(--g-cyan-ring)]"
+                />
+              </div>
+
+              <div>
+                <label className="block text-[11px] font-mono g-ink-3 mb-1">
+                  {nativeApp ? '服务端地址 (支持 Tailscale HTTPS / 局域网 HTTP)' : '服务端地址 (留空使用当前域名)'}
+                </label>
+                <input
+                  value={serverUrl}
+                  onChange={(e) => setServerUrl(e.target.value)}
+                  placeholder="https://raphael-precision-7920-tower.tail942687.ts.net"
+                  required={nativeApp && !pasteText.trim()}
+                  className="w-full px-2.5 py-2 r-sm g-card text-[12px] font-mono g-ink-1 outline-none focus:border-[var(--g-cyan-ring)]"
+                />
+              </div>
+
+              <div>
+                <label className="block text-[11px] font-mono g-ink-3 mb-1">Bearer Token</label>
+                <input
+                  value={token}
+                  onChange={(e) => setToken(e.target.value)}
+                  placeholder="粘贴 ~/.dsh-mobile/auth.json 中的 token"
+                  required
+                  className="w-full px-2.5 py-2 r-sm g-card text-[12px] font-mono g-ink-1 outline-none focus:border-[var(--g-cyan-ring)]"
+                />
+              </div>
+
+              {connectError && (
+                <div className="px-2.5 py-2 r-sm text-[11.5px] font-mono border" style={{ color: 'var(--g-red)', borderColor: 'var(--g-red)', background: 'var(--g-red-soft)' }}>
+                  {connectError}
+                </div>
+              )}
+
+              <button
+                type="submit"
+                disabled={connecting}
+                className="g-cta w-full h-10 text-[12.5px] font-medium mt-1"
+              >
+                {connecting ? '连接验证中...' : '保存并连接'}
+              </button>
+            </form>
+          )}
+
+          {tab === 'show' && (
+            <div className="flex flex-col items-center space-y-3 py-1">
+              {pairingUrl ? (
+                <>
+                  <div className="p-2.5 r-sm bg-[#f4f7fb] border g-rule-2 shadow-lg">
+                    <canvas ref={qrCanvasRef} className="block" />
+                  </div>
+                  <div className="text-center space-y-1 w-full">
+                    <div className="text-[11.5px] g-ink-2">用另一台手机相机扫描即可自动配对登录</div>
+                    <div className="text-[10.5px] font-mono g-ink-3 truncate px-2">
+                      {pairInfo?.tailscaleHttpsUrl || pairInfo?.lanUrls?.[0] || window.location.origin}
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      const ok = await copyToClipboard(pairingUrl);
+                      if (ok) {
+                        setCopiedUrl(true);
+                        showToast('已复制配对链接');
+                        window.setTimeout(() => setCopiedUrl(false), 1500);
+                      }
+                    }}
+                    className="g-cta w-full h-9 text-[12px] font-medium flex items-center justify-center gap-1.5"
+                  >
+                    {copiedUrl ? <IconCheck /> : <IconCopy />}
+                    <span>{copiedUrl ? '已复制配对链接' : '复制完整配对链接'}</span>
+                  </button>
+                </>
+              ) : (
+                <div className="py-8 text-center space-y-2">
+                  <IconQr className="w-8 h-8 g-ink-4 mx-auto" />
+                  <div className="text-[12px] g-ink-3">请先完成服务端连接后查看本机配对二维码</div>
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+};
