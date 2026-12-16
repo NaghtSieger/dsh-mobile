@@ -2198,10 +2198,12 @@ export class DshGatewayManager {
     const handle = ctx.mux.openStream(
       'session/follow',
       {
-        address: { kind: 'session', sessionId: parsed.rawId },
-        maxMessages: 80,
-        assistantStream: true,
-        activate: true,
+        request: {
+          address: { kind: 'session', sessionId: parsed.rawId },
+          maxMessages: 80,
+          assistantStream: true,
+          activate: true,
+        },
       },
       {
         onItem: (frame) => this.handleSessionFollowFrame(followRecord, frame),
@@ -2219,7 +2221,7 @@ export class DshGatewayManager {
         },
       },
     );
-    // The mux stream payload is named arguments: `address` etc. are sent flat (no `request`).
+    // `session/follow` stream expects `{ request: { address, maxMessages, assistantStream, activate } }`.
     followRecord.stream = handle;
     this.follows.set(sessionId, followRecord);
 
