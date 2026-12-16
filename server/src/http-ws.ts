@@ -2213,7 +2213,7 @@ export class MobileHttpServer {
       ext !== '.webmanifest';
     const cacheControl = isHashedAsset
       ? 'public, max-age=31536000, immutable'
-      : 'no-cache, must-revalidate';
+      : 'no-store, no-cache, must-revalidate';
     res.writeHead(200, {
       'Content-Type': mime,
       'Cache-Control': cacheControl,

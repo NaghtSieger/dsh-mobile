@@ -1,5 +1,5 @@
 /* ENDLINK Service Worker — Offline Shell + iOS 16.4+ / Android Web Push + Interactive Approval Actions */
-const CACHE_NAME = 'endlink-shell-v4';
+const CACHE_NAME = 'endlink-shell-v5';
 const APP_SHELL = [
   './',
   './index.html',
@@ -18,7 +18,13 @@ self.addEventListener('install', (event) => {
   event.waitUntil(
     caches
       .open(CACHE_NAME)
-      .then((cache) => cache.addAll(APP_SHELL))
+      .then((cache) =>
+        Promise.all(
+          APP_SHELL.map((u) =>
+            cache.add(new Request(u, { cache: 'no-store' })).catch(() => undefined),
+          ),
+        ),
+      )
       .catch(() => undefined)
       .then(() => self.skipWaiting()),
   );
@@ -55,11 +61,15 @@ self.addEventListener('fetch', (event) => {
 
   if (req.mode === 'navigate') {
     event.respondWith(
-      fetch(req)
+      fetch(req, { cache: 'no-store' })
         .then((res) => {
           if (res.ok) {
             const copy = res.clone();
-            caches.open(CACHE_NAME).then((c) => c.put('./index.html', copy)).catch(() => {});
+            const copyRoot = res.clone();
+            caches.open(CACHE_NAME).then((c) => {
+              void c.put('./index.html', copy);
+              void c.put('./', copyRoot);
+            }).catch(() => {});
           }
           return res;
         })

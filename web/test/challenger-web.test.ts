@@ -235,7 +235,7 @@ test('Track 5 ENDLINK PWA Service Worker, Manifest, Viewport, iOS adaptive shell
   const repoRoot = path.resolve(import.meta.dirname, '..', '..');
 
   const swJs = fs.readFileSync(path.join(repoRoot, 'web/public/sw.js'), 'utf8');
-  assert.ok(swJs.includes("const CACHE_NAME = 'endlink-shell-v4'"), 'sw.js must use the ENDLINK v4 shell cache');
+  assert.ok(swJs.includes("const CACHE_NAME = 'endlink-shell-v5'"), 'sw.js must use the ENDLINK v5 shell cache');
   assert.ok(swJs.includes('ENDLINK'), 'sw.js must use ENDLINK branding');
   assert.ok(swJs.includes('./icons/icon-192.png'), 'sw.js must precache icon-192.png');
   assert.ok(swJs.includes('approvalId: payload.approvalId'), 'sw.js must preserve approvalId in notification data');

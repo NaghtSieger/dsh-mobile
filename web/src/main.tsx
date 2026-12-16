@@ -140,8 +140,25 @@ if (
   'serviceWorker' in navigator &&
   (window.isSecureContext || window.location.hostname === 'localhost')
 ) {
+  const hadController = Boolean(navigator.serviceWorker.controller);
+  let reloadedOnControllerChange = false;
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    if (!hadController || reloadedOnControllerChange) return;
+    reloadedOnControllerChange = true;
+    window.location.reload();
+  });
   const registerServiceWorker = () => {
-    navigator.serviceWorker.register('./sw.js').catch(() => undefined);
+    navigator.serviceWorker
+      .register('./sw.js', { updateViaCache: 'none' })
+      .then((reg) => {
+        void reg.update().catch(() => undefined);
+        document.addEventListener('visibilitychange', () => {
+          if (!document.hidden) {
+            void reg.update().catch(() => undefined);
+          }
+        });
+      })
+      .catch(() => undefined);
   };
   if (document.readyState === 'complete') {
     registerServiceWorker();
