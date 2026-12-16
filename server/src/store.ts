@@ -434,7 +434,7 @@ export class MobileStore {
     }
 
     const loadedHosts = readJsonSafe<HostConfig[] | null>(this.hostsPath, null);
-    if (Array.isArray(loadedHosts) && loadedHosts.length > 0) {
+    if (Array.isArray(loadedHosts)) {
       this.hosts = loadedHosts;
     } else {
       this.hosts = defaultHostsForCurrentMachine();
@@ -562,7 +562,7 @@ export class MobileStore {
   }
 
   deleteHost(hostId: string): HostConfig[] {
-    this.hosts = this.hosts.filter((h) => !(h.id === hostId && h.kind !== 'local'));
+    this.hosts = this.hosts.filter((h) => h.id !== hostId);
     writeJsonAtomic(this.hostsPath, this.hosts, 0o600);
     return this.getHosts();
   }

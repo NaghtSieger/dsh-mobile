@@ -403,6 +403,32 @@ export class DshGatewayManager {
     }
   }
 
+  removeHost(hostId: string): void {
+    this.disconnectHost(hostId);
+    this.connections.delete(hostId);
+    for (const [sid, sess] of [...this.sessions.entries()]) {
+      if (sess.hostId === hostId) {
+        this.sessions.delete(sid);
+        this.sessionBgTasks.delete(sid);
+        this.sessionQueues.delete(sid);
+        this.sessionSubagents.delete(sid);
+        this.hooks.onSessionRemove?.(sid);
+      }
+    }
+    for (const [aid, ap] of [...this.pendingApprovals.entries()]) {
+      if (ap.hostId === hostId) {
+        this.pendingApprovals.delete(aid);
+        this.hooks.onApprovalResolved?.(aid, ap.sessionId, 'cancelled');
+      }
+    }
+    for (const [wid, wf] of [...this.pendingWaterfalls.entries()]) {
+      if (wf.hostId === hostId) {
+        this.pendingWaterfalls.delete(wid);
+        if (wf.question) this.pendingQuestions.delete(wf.question.id);
+      }
+    }
+  }
+
   shutdownAll(): void {
     this.shutDown = true;
     for (const hostId of [...this.connections.keys()]) {

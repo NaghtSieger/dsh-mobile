@@ -1072,7 +1072,7 @@ export class MobileHttpServer {
           return;
         }
         if (method === 'DELETE') {
-          this.gateway.disconnectHost(hostId);
+          this.gateway.removeHost(hostId);
           const hosts = this.store.deleteHost(hostId);
           this.sendJson(res, 200, { hosts, hostStates: this.gateway.getAllHostStates() }, req);
           return;

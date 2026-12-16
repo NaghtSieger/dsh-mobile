@@ -2693,7 +2693,8 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chil
           for (const hs of res.hostStates) next[hs.hostId] = hs;
           setHostStates(next);
         }
-        showToast('已移除远程主机');
+        setSessions((prev) => prev.filter((s) => s.hostId !== hostId));
+        showToast('已移除主机节点');
       } catch (err) {
         showToast(err instanceof Error ? err.message : '移除主机失败', 'error');
       }

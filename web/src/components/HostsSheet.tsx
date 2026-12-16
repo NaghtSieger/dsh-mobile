@@ -337,40 +337,39 @@ export const HostsSheet: React.FC = () => {
                     <IconRestart />
                     <span>重连</span>
                   </button>
-                  {h.kind !== 'local' &&
-                    (confirmDeleteId === h.id ? (
-                      <div className="flex items-center gap-1">
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setConfirmDeleteId(null);
-                            void deleteHost(h.id);
-                          }}
-                          className="px-2 h-7 r-xs text-[11px] font-mono text-white"
-                          style={{ background: 'var(--g-red)' }}
-                        >
-                          确认移除
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setConfirmDeleteId(null)}
-                          className="g-ghost px-1.5 h-7 text-[11px]"
-                        >
-                          取消
-                        </button>
-                      </div>
-                    ) : (
+                  {confirmDeleteId === h.id ? (
+                    <div className="flex items-center gap-1">
                       <button
                         type="button"
-                        onClick={() => setConfirmDeleteId(h.id)}
-                        title="移除宿主"
-                        aria-label={`移除宿主 ${h.name}`}
-                        className="g-ghost w-8 h-8 flex items-center justify-center"
-                        style={{ color: 'var(--g-red)' }}
+                        onClick={() => {
+                          setConfirmDeleteId(null);
+                          void deleteHost(h.id);
+                        }}
+                        className="px-2 h-7 r-xs text-[11px] font-mono text-white"
+                        style={{ background: 'var(--g-red)' }}
                       >
-                        <IconTrash />
+                        确认移除
                       </button>
-                    ))}
+                      <button
+                        type="button"
+                        onClick={() => setConfirmDeleteId(null)}
+                        className="g-ghost px-1.5 h-7 text-[11px]"
+                      >
+                        取消
+                      </button>
+                    </div>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => setConfirmDeleteId(h.id)}
+                      title="移除宿主"
+                      aria-label={`移除宿主 ${h.name}`}
+                      className="g-ghost w-8 h-8 flex items-center justify-center"
+                      style={{ color: 'var(--g-red)' }}
+                    >
+                      <IconTrash />
+                    </button>
+                  )}
                 </div>
               </div>
             </div>
