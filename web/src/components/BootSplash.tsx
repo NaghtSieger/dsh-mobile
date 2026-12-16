@@ -28,17 +28,15 @@ export const BootSplash: React.FC<BootSplashProps> = ({ theme, resolvedTheme, on
         ? 'rgba(14, 17, 23, 0.97)'
         : 'rgba(7, 9, 13, 0.96)';
 
-  const badgeText = isOfficial
-    ? 'DEEPSEEK HARNESS'
-    : isArch
-      ? 'RHINE ARCHIVE'
-      : 'PRTS TERMINAL';
+  const badgeText = isArch ? 'ENDLINK · ARCHIVE' : 'ENDLINK';
 
   const subText = isOfficial
-    ? 'DEEPSEEK HARNESS // DSH READY'
+    ? 'ENDFIELD INDUSTRIES // DSH READY'
     : isArch
-      ? 'RHINE LAB // DSH ARCHIVE READY'
-      : 'DSH MOBILE // PRTS LINK READY';
+      ? 'ENDFIELD ARCHIVE // LINK READY'
+      : 'ENDFIELD INDUSTRIES // PRTS LINK READY';
+
+  const isLightSplash = isArch || isOfficialLight;
 
   return (
     <div
@@ -52,8 +50,15 @@ export const BootSplash: React.FC<BootSplashProps> = ({ theme, resolvedTheme, on
     >
       {!isOfficial && <div className="prts-stripe-cyan absolute top-0 left-0 right-0" />}
       <div className="rhine-splash-mark flex flex-col items-center gap-3 px-8 text-center">
-        <div className="flex items-center gap-2.5 g-cyan">
-          {isArch ? <IconRhine className="w-[24px] h-[12px]" /> : <IconAgy className="w-[22px] h-[22px]" />}
+        <div className="w-16 h-16 rounded-2xl overflow-hidden border g-rule-2 shadow-lg">
+          <img
+            src={isLightSplash ? './icons/icon-light-512.png?v=2' : './icons/icon-dark-512.png?v=2'}
+            alt="ENDLINK"
+            className="w-full h-full object-cover"
+          />
+        </div>
+        <div className="flex items-center gap-2 g-cyan">
+          {isArch ? <IconRhine className="w-[22px] h-[11px]" /> : <IconAgy className="w-[18px] h-[18px]" />}
           <span className="prts-inv">{badgeText}</span>
         </div>
         <div

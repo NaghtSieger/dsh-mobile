@@ -572,10 +572,10 @@ export const SessionDrawer: React.FC<SessionDrawerProps> = ({ variant = 'drawer'
                 <span className="g-cyan">
                   <IconRhine />
                 </span>
-                <span className="prts-inv">RL</span>
+                <span className="prts-inv">ENDLINK</span>
               </span>
             ) : (
-              <span className="prts-inv ml-0.5 shrink-0">AGY</span>
+              <span className="prts-inv ml-0.5 shrink-0">ENDLINK</span>
             )}
 
             <div className="flex-1" />

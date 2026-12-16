@@ -647,7 +647,7 @@ function main() {
 
   console.log('');
   console.log('━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━');
-  console.log('  DSH Mobile · iPhone / Android 一键扫码配对');
+  console.log('  ENDLINK · iPhone / Android 一键扫码配对');
   console.log('━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━');
   console.log(`  连接方式 : ${sourceLabel}`);
   console.log(`  服务地址 : ${targetUrl}`);
@@ -659,7 +659,7 @@ function main() {
   console.log('  iPhone 操作步骤：');
   console.log('   1. 手机开启 Tailscale 并用系统相机扫描上方二维码');
   console.log('   2. 在 Safari 打开后，点击底部分享图标 →「添加到主屏幕」');
-  console.log('   3. 从桌面图标启动 DSH Mobile（支持全屏体验与锁屏 Web Push）');
+  console.log('   3. 从桌面图标启动 ENDLINK（支持全屏体验与锁屏 Web Push）');
   console.log('');
   console.log(`  配对链接 : ${pairUrl}`);
   if (net.tailscaleIp && !targetUrl.includes(net.tailscaleIp)) {

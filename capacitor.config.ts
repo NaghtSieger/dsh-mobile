@@ -2,7 +2,7 @@ import type { CapacitorConfig } from '@capacitor/cli';
 
 const config: CapacitorConfig = {
   appId: 'dev.dsh.mobile',
-  appName: 'DSH Mobile',
+  appName: 'ENDLINK',
   webDir: 'web/dist',
   server: {
     androidScheme: 'https',

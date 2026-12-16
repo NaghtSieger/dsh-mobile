@@ -10,11 +10,20 @@ function ic(base: string, extra?: string): string {
 }
 
 export const IconAgy: React.FC<IconProps> = ({ className }) => (
-  <svg viewBox="0 0 24 24" className={ic('w-[18px] h-[18px] shrink-0', className)} fill="none" stroke="currentColor" strokeWidth="1.65" strokeLinecap="square" strokeLinejoin="miter">
-    <polygon points="12,2.5 21.5,12 12,21.5 2.5,12" fill="currentColor" fillOpacity="0.14" />
-    <path d="M12 6.8L16.4 16H14.1L13.1 13.8H10.9L9.9 16H7.6L12 6.8Z" fill="currentColor" stroke="none" />
-    <rect x="11.1" y="10.4" width="1.8" height="1.8" fill="var(--g-canvas, #07090d)" stroke="none" />
-  </svg>
+  <span className={`inline-block overflow-hidden rounded-[4px] ${ic('w-[20px] h-[20px] shrink-0', className)}`}>
+    <img
+      src="./icons/icon-dark-192.png?v=2"
+      alt="ENDLINK"
+      className="endlink-logo-dark w-full h-full object-cover"
+      draggable={false}
+    />
+    <img
+      src="./icons/icon-light-192.png?v=2"
+      alt="ENDLINK"
+      className="endlink-logo-light w-full h-full object-cover"
+      draggable={false}
+    />
+  </span>
 );
 
 export const IconRhine: React.FC<IconProps> = ({ className }) => (

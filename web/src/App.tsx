@@ -195,6 +195,16 @@ const AppShell: React.FC = () => {
     nextMeta.name = 'theme-color';
     nextMeta.content = palette.chrome;
     document.head.appendChild(nextMeta);
+    const fav = document.getElementById('endlink-favicon') as HTMLLinkElement | null;
+    if (fav) {
+      fav.href = palette.isLight ? './icons/icon-light-192.png?v=2' : './icons/icon-dark-192.png?v=2';
+    }
+    const appleIcon = document.getElementById('endlink-apple-icon') as HTMLLinkElement | null;
+    if (appleIcon) {
+      appleIcon.href = palette.isLight
+        ? './icons/apple-touch-icon-light.png?v=2'
+        : './icons/apple-touch-icon-dark.png?v=2';
+    }
     void syncNativeStatusBar(resolvedTheme);
     window.dispatchEvent(
       new CustomEvent('agy:theme-changed', {

@@ -1,12 +1,15 @@
-/* DSH Mobile Service Worker — Offline Shell + iOS 16.4+ / Android Web Push + Interactive Approval Actions */
-const CACHE_NAME = 'dsh-mobile-shell-v1';
+/* ENDLINK Service Worker — Offline Shell + iOS 16.4+ / Android Web Push + Interactive Approval Actions */
+const CACHE_NAME = 'endlink-shell-v2';
 const APP_SHELL = [
   './',
   './index.html',
   './manifest.webmanifest',
-  './icons/icon.svg',
   './icons/icon-192.png',
+  './icons/icon-light-192.png',
+  './icons/icon-dark-192.png',
   './icons/apple-touch-icon.png',
+  './icons/apple-touch-icon-light.png',
+  './icons/apple-touch-icon-dark.png',
 ];
 
 let swAuthConfig = { serverUrl: '', token: '' };
@@ -83,13 +86,13 @@ self.addEventListener('fetch', (event) => {
 
 self.addEventListener('push', (event) => {
   let payload = {
-    title: 'DSH Mobile',
+    title: 'ENDLINK',
     body: '收到新的 DeepSeek Harness 会话状态更新',
     sessionId: '',
     approvalId: '',
     questionId: '',
     kind: '',
-    tag: 'dsh-mobile',
+    tag: 'endlink',
     url: './',
   };
 

@@ -7,7 +7,7 @@
 	<key>CFBundleDevelopmentRegion</key>
 	<string>zh-Hans</string>
 	<key>CFBundleDisplayName</key>
-	<string>DSH Mobile</string>
+	<string>ENDLINK</string>
 	<key>CFBundleExecutable</key>
 	<string>$(EXECUTABLE_NAME)</string>
 	<key>CFBundleIdentifier</key>
@@ -50,15 +50,15 @@
 		<true/>
 	</dict>
 	<key>NSCameraUsageDescription</key>
-	<string>DSH Mobile 需要相机权限用于扫描服务器配对二维码与拍摄附件图片。</string>
+	<string>ENDLINK 需要相机权限用于扫描服务器配对二维码与拍摄附件图片。</string>
 	<key>NSLocalNetworkUsageDescription</key>
-	<string>DSH Mobile 需要本地网络权限用于连接局域网或 Tailscale 内的 DSH 后端服务。</string>
+	<string>ENDLINK 需要本地网络权限用于连接局域网或 Tailscale 内的 DSH 后端服务。</string>
 	<key>NSMicrophoneUsageDescription</key>
-	<string>DSH Mobile 需要麦克风权限用于语音输入与听写发送指令。</string>
+	<string>ENDLINK 需要麦克风权限用于语音输入与听写发送指令。</string>
 	<key>NSPhotoLibraryUsageDescription</key>
-	<string>DSH Mobile 需要相册权限用于向 AI 会话发送截图与图片。</string>
+	<string>ENDLINK 需要相册权限用于向 AI 会话发送截图与图片。</string>
 	<key>NSSpeechRecognitionUsageDescription</key>
-	<string>DSH Mobile 需要语音识别权限用于将语音实时转录为对话输入。</string>
+	<string>ENDLINK 需要语音识别权限用于将语音实时转录为对话输入。</string>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>

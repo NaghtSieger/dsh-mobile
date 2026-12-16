@@ -1032,3 +1032,11 @@ body {
 .xterm {
   padding: 4px;
 }
+
+/* ENDLINK Adaptive Day / Night Brand Emblem */
+.endlink-logo-light { display: none; }
+.endlink-logo-dark { display: block; }
+.t-archive .endlink-logo-light,
+.t-dsh-light .endlink-logo-light { display: block; }
+.t-archive .endlink-logo-dark,
+.t-dsh-light .endlink-logo-dark { display: none; }

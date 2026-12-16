@@ -1320,7 +1320,7 @@ export const ChatScreen: React.FC = () => {
               className="flex-1 min-w-0 cursor-pointer select-none text-left bg-transparent border-0"
             >
               <div className="text-[14px] font-semibold tracking-[-0.01em] truncate g-ink-1 leading-tight">
-                {activeSession?.title || 'DSH Mobile 终端'}
+                {activeSession?.title || 'ENDLINK 终端'}
               </div>
               <div className="flex items-center gap-1.5 text-[11px] g-ink-2 truncate mt-0.5 leading-tight">
                 <span

@@ -174,7 +174,7 @@ final class AgyLocalNotificationsPlugin: CAPPlugin, CAPBridgedPlugin {
             let identifier = String(intId)
 
             let content = UNMutableNotificationContent()
-            content.title = (item["title"] as? String) ?? "DSH Mobile"
+            content.title = (item["title"] as? String) ?? "ENDLINK"
             content.body = (item["body"] as? String) ?? ""
             content.sound = .default
 
