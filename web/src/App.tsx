@@ -165,8 +165,8 @@ const AppShell: React.FC = () => {
   const resolvedTheme = useMemo<ConcreteTheme>(() => {
     if (rawTheme === 'system') {
       return systemPrefersLight
-        ? prefs.lightColorScheme || settings.lightColorScheme || 'archive'
-        : prefs.darkColorScheme || settings.darkColorScheme || 'terminal';
+        ? prefs.lightColorScheme || settings.lightColorScheme || 'dsh-light'
+        : prefs.darkColorScheme || settings.darkColorScheme || 'dsh-dark';
     }
     if (rawTheme === 'archive' || rawTheme === 'dsh-dark' || rawTheme === 'dsh-light' || rawTheme === 'terminal') {
       return rawTheme;
@@ -197,7 +197,7 @@ const AppShell: React.FC = () => {
     document.head.appendChild(nextMeta);
     const fav = document.getElementById('endlink-favicon') as HTMLLinkElement | null;
     if (fav) {
-      fav.href = palette.isLight ? './icons/icon-light-192.png?v=3' : './icons/icon-dark-192.png?v=3';
+      fav.href = palette.isLight ? './icons/icon-light-192.png?v=4' : './icons/icon-dark-192.png?v=4';
     }
     void syncNativeStatusBar(resolvedTheme);
     window.dispatchEvent(

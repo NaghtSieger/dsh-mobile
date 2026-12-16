@@ -75,7 +75,7 @@ export const TurnNavigatorBar: React.FC<TurnNavigatorBarProps> = ({
             <button
               type="button"
               onClick={() => setTab('turns')}
-              className={`min-h-[34px] px-2.5 text-[11px] font-mono flex items-center gap-1 ${
+              className={`h-7 px-2 text-[11px] font-mono flex items-center gap-1 ${
                 tab === 'turns' ? 'g-card-2 g-cyan font-semibold' : 'g-ink-3'
               }`}
             >
@@ -85,7 +85,7 @@ export const TurnNavigatorBar: React.FC<TurnNavigatorBarProps> = ({
             <button
               type="button"
               onClick={() => setTab('search')}
-              className={`min-h-[34px] px-2.5 text-[11px] font-mono flex items-center gap-1 ${
+              className={`h-7 px-2 text-[11px] font-mono flex items-center gap-1 ${
                 tab === 'search' ? 'g-card-2 g-cyan font-semibold' : 'g-ink-3'
               }`}
             >
@@ -115,7 +115,7 @@ export const TurnNavigatorBar: React.FC<TurnNavigatorBarProps> = ({
                 }}
                 placeholder="在当前会话中搜索..."
                 autoFocus
-                className="flex-1 min-w-0 h-8 px-2.5 r-xs bg-[var(--g-glass-card)] border g-rule-2 text-[12px] g-ink-1 outline-none focus:border-[var(--g-cyan-ring)]"
+                className="flex-1 min-w-0 h-7 px-2.5 r-xs bg-[var(--g-glass-card)] border g-rule-2 text-[12px] g-ink-1 outline-none focus:border-[var(--g-cyan-ring)]"
               />
               {matches.length > 0 && (
                 <span className="text-[10.5px] font-mono g-cyan tabular-nums shrink-0">
@@ -127,7 +127,7 @@ export const TurnNavigatorBar: React.FC<TurnNavigatorBarProps> = ({
                 disabled={matches.length === 0}
                 onClick={() => stepMatch(-1)}
                 aria-label="上一处匹配"
-                className="g-ghost min-w-[34px] min-h-[34px] flex items-center justify-center disabled:opacity-35"
+                className="g-ghost w-7 h-7 flex items-center justify-center disabled:opacity-35"
               >
                 <IconChevDown className="rotate-180" />
               </button>
@@ -136,7 +136,7 @@ export const TurnNavigatorBar: React.FC<TurnNavigatorBarProps> = ({
                 disabled={matches.length === 0}
                 onClick={() => stepMatch(1)}
                 aria-label="下一处匹配"
-                className="g-ghost min-w-[34px] min-h-[34px] flex items-center justify-center disabled:opacity-35"
+                className="g-ghost w-7 h-7 flex items-center justify-center disabled:opacity-35"
               >
                 <IconChevDown />
               </button>
@@ -156,7 +156,7 @@ export const TurnNavigatorBar: React.FC<TurnNavigatorBarProps> = ({
             type="button"
             aria-label="关闭对话导航"
             onClick={onClose}
-            className="g-ghost min-w-[34px] min-h-[34px] flex items-center justify-center g-ink-3 shrink-0"
+            className="g-ghost w-7 h-7 flex items-center justify-center g-ink-3 shrink-0"
           >
             <IconClose className="w-3.5 h-3.5" />
           </button>

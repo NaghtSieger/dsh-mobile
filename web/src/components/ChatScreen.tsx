@@ -169,7 +169,7 @@ const UserPromptBlock: React.FC<UserPromptBlockProps> = ({
             title="复制提示词"
             aria-label="复制提示词"
             onClick={() => onCopy(message.text || '')}
-            className="g-ghost min-w-[34px] min-h-[34px] flex items-center justify-center g-ink-3"
+            className="g-ghost w-6 h-6 flex items-center justify-center g-ink-3"
           >
             <IconCopy className="w-3 h-3" />
           </button>
@@ -183,7 +183,7 @@ const UserPromptBlock: React.FC<UserPromptBlockProps> = ({
               setEditAttachments(message.attachments || []);
               setEditing((v) => !v);
             }}
-            className="g-ghost min-w-[34px] min-h-[34px] flex items-center justify-center g-ink-3"
+            className="g-ghost w-6 h-6 flex items-center justify-center g-ink-3"
           >
             <IconEdit className="w-3 h-3" />
           </button>
@@ -192,7 +192,7 @@ const UserPromptBlock: React.FC<UserPromptBlockProps> = ({
             title="从此轮 Fork"
             aria-label="从此轮 Fork"
             onClick={() => onForkFromHere(turnNumber)}
-            className="g-ghost min-w-[34px] min-h-[34px] flex items-center justify-center g-ink-3"
+            className="g-ghost w-6 h-6 flex items-center justify-center g-ink-3"
           >
             <IconFork className="w-3 h-3" />
           </button>
@@ -201,7 +201,7 @@ const UserPromptBlock: React.FC<UserPromptBlockProps> = ({
             title={message.cleared ? '该步骤已被压缩清理，无法回退到此' : '回退到此轮'}
             aria-label="回退到此轮"
             onClick={() => onRevertToHere(turnNumber, message.text || '', message.cleared)}
-            className={`g-ghost min-w-[34px] min-h-[34px] flex items-center justify-center ${
+            className={`g-ghost w-6 h-6 flex items-center justify-center ${
               message.cleared ? 'opacity-35' : 'g-ink-3'
             }`}
           >
@@ -275,7 +275,7 @@ const UserPromptBlock: React.FC<UserPromptBlockProps> = ({
               e.stopPropagation();
               setLightboxSrc(null);
             }}
-            className="absolute top-4 right-4 min-w-[38px] min-h-[38px] rounded-full bg-black/65 text-white flex items-center justify-center border border-white/25"
+            className="absolute top-4 right-4 w-9 h-9 rounded-full bg-black/65 text-white flex items-center justify-center border border-white/25"
           >
             <IconClose className="w-4 h-4" />
           </button>
@@ -288,7 +288,7 @@ const UserPromptBlock: React.FC<UserPromptBlockProps> = ({
             rows={3}
             value={editDraft}
             onChange={(e) => setEditDraft(e.target.value)}
-            className="w-full p-2 rounded-lg bg-[var(--g-glass-card-2)] border g-rule-2 text-[13px] g-ink-1 outline-none resize-none"
+            className="w-full p-2 r-sm bg-[var(--g-glass-card-2)] border g-rule-2 text-[12px] g-ink-1 outline-none resize-none"
           />
 
           {/* Attachment editing on resend (CHAT-09) */}
@@ -305,7 +305,7 @@ const UserPromptBlock: React.FC<UserPromptBlockProps> = ({
                     type="button"
                     aria-label={`移除图片 ${img.name || `图片 #${i + 1}`}`}
                     onClick={() => setEditImages((prev) => prev.filter((_, idx) => idx !== i))}
-                    className="min-w-[34px] min-h-[34px] text-rose-400"
+                    className="text-rose-400"
                   >
                     ×
                   </button>
@@ -322,7 +322,7 @@ const UserPromptBlock: React.FC<UserPromptBlockProps> = ({
                     type="button"
                     aria-label={`移除附件 ${att.name}`}
                     onClick={() => setEditAttachments((prev) => prev.filter((_, idx) => idx !== i))}
-                    className="min-w-[34px] min-h-[34px] text-rose-400"
+                    className="text-rose-400"
                   >
                     ×
                   </button>
@@ -343,7 +343,7 @@ const UserPromptBlock: React.FC<UserPromptBlockProps> = ({
               <button
                 type="button"
                 onClick={() => editFileRef.current?.click()}
-                className="g-ghost min-h-[34px] px-2 text-[11px] font-mono g-cyan flex items-center gap-1"
+                className="g-ghost h-7 px-2 text-[11px] font-mono g-cyan flex items-center gap-1"
               >
                 <IconPaperclip className="w-3 h-3" />
                 <span>添加图片/附件</span>
@@ -353,7 +353,7 @@ const UserPromptBlock: React.FC<UserPromptBlockProps> = ({
               <button
                 type="button"
                 onClick={() => setEditing(false)}
-                className="g-ghost min-h-[34px] px-2.5 text-[11.5px] g-ink-3"
+                className="g-ghost h-7 px-2.5 text-[11.5px] g-ink-3"
               >
                 取消
               </button>
@@ -366,7 +366,7 @@ const UserPromptBlock: React.FC<UserPromptBlockProps> = ({
                     attachments: editAttachments,
                   });
                 }}
-                className="g-cta min-h-[34px] px-3 text-[11.5px]"
+                className="g-cta h-7 px-3 text-[11.5px]"
               >
                 保存并重发
               </button>
@@ -455,7 +455,7 @@ const TurnErrorActionCard: React.FC<{
           <button
             type="button"
             onClick={onRetry}
-            className="g-cta min-h-[36px] px-3 text-[11.5px] font-medium flex items-center gap-1"
+            className="g-cta h-8 px-3 text-[11.5px] font-medium flex items-center gap-1"
           >
             <IconRestart className="w-3 h-3" />
             <span>重试本轮</span>
@@ -465,7 +465,7 @@ const TurnErrorActionCard: React.FC<{
           <button
             type="button"
             onClick={onSwitchModel}
-            className="g-card g-press min-h-[36px] px-3 text-[11.5px] font-mono g-cyan"
+            className="g-card g-press h-8 px-3 text-[11.5px] font-mono g-cyan"
           >
             切换模型
           </button>
@@ -473,7 +473,7 @@ const TurnErrorActionCard: React.FC<{
         <button
           type="button"
           onClick={onOpenSettings}
-          className="g-card g-press min-h-[36px] px-3 text-[11.5px] font-mono g-ink-1"
+          className="g-card g-press h-8 px-3 text-[11.5px] font-mono g-ink-1"
         >
           {isAuth ? '检查提供方凭据' : '打开账号与模型设置'}
         </button>
@@ -537,7 +537,7 @@ const SecondarySplitChatPane: React.FC<{
           <button
             type="button"
             onClick={onPromotePrimary}
-            className="g-ghost px-2 min-h-[34px] text-[10.5px] font-mono g-cyan"
+            className="g-ghost px-2 h-6 text-[10.5px] font-mono g-cyan"
           >
             设为主屏
           </button>
@@ -545,7 +545,7 @@ const SecondarySplitChatPane: React.FC<{
             type="button"
             aria-label="关闭分屏视图"
             onClick={onClose}
-            className="g-ghost min-w-[34px] min-h-[34px] flex items-center justify-center g-ink-3"
+            className="g-ghost w-7 h-7 flex items-center justify-center g-ink-3"
           >
             <IconClose className="w-3.5 h-3.5" />
           </button>
@@ -589,7 +589,7 @@ const SecondarySplitChatPane: React.FC<{
           value={draft}
           onChange={(e) => setDraft(e.target.value)}
           placeholder={`发送到 ${session.title}...`}
-          className="flex-1 h-8 px-2.5 rounded-lg bg-[var(--g-glass-card)] border g-rule text-[12.5px] g-ink-1 outline-none"
+          className="flex-1 h-8 px-2.5 r-sm bg-[var(--g-glass-card)] border g-rule text-[12px] g-ink-1 outline-none"
         />
         <button
           type="submit"
@@ -1307,7 +1307,7 @@ export const ChatScreen: React.FC = () => {
                 onClick={() => setDrawerOpen(true)}
                 title="打开会话侧栏"
                 aria-label="打开会话侧栏"
-                className="g-ghost min-w-[36px] min-h-[36px] w-9 h-9 r-xs flex items-center justify-center relative shrink-0 g-ink-1"
+                className="g-ghost w-9 h-9 r-xs flex items-center justify-center relative shrink-0 g-ink-1"
               >
                 <IconSidebar />
                 {otherApprovals.length > 0 && (
@@ -1323,7 +1323,7 @@ export const ChatScreen: React.FC = () => {
                 onClick={() => toggleSidebarCollapsed()}
                 title="展开会话侧栏"
                 aria-label="展开会话侧栏"
-                className="g-ghost min-w-[36px] min-h-[36px] w-9 h-9 r-xs flex items-center justify-center relative shrink-0 g-ink-1"
+                className="g-ghost w-9 h-9 r-xs flex items-center justify-center relative shrink-0 g-ink-1"
               >
                 <IconSidebar />
                 {otherApprovals.length > 0 && (
@@ -1498,7 +1498,7 @@ export const ChatScreen: React.FC = () => {
                 onClick={() => openAuxPane(gitChangedCount > 0 ? 'git' : 'files')}
                 title="工作区辅助面板 (Files / Git / Terminal / Artifacts / Preview)"
                 aria-label="打开工作区辅助面板"
-                className="g-ghost min-w-[36px] min-h-[36px] h-9 px-2 r-xs flex items-center justify-center gap-1 relative shrink-0 g-ink-2"
+                className="g-ghost h-9 px-2 r-xs flex items-center justify-center gap-1 relative shrink-0 g-ink-2"
               >
                 <IconLayers className={auxBadgeCount > 0 ? 'g-cyan' : 'g-ink-2'} />
                 {auxBadgeCount > 0 && (
@@ -1516,7 +1516,7 @@ export const ChatScreen: React.FC = () => {
                 onClick={() => setMenuOpen(true)}
                 title="会话工具箱与操作"
                 aria-label="会话操作"
-                className="g-ghost min-w-[36px] min-h-[36px] w-9 h-9 r-xs flex items-center justify-center shrink-0 g-ink-2"
+                className="g-ghost w-9 h-9 r-xs flex items-center justify-center shrink-0 g-ink-2"
               >
                 <IconMore />
               </button>
@@ -1547,7 +1547,7 @@ export const ChatScreen: React.FC = () => {
               <button
                 type="button"
                 onClick={() => void selectSession(activeSession.parentConversationId!, true)}
-                className="g-card px-2 min-h-[34px] r-xs g-cyan flex items-center gap-1 shrink-0"
+                className="g-card px-2 h-6 r-xs g-cyan flex items-center gap-1 shrink-0"
               >
                 <span>← 返回父会话</span>
               </button>
@@ -1557,7 +1557,7 @@ export const ChatScreen: React.FC = () => {
                 key={node.id}
                 type="button"
                 onClick={() => void selectSession(node.id, true)}
-                className="px-2 min-h-[34px] r-xs g-card g-ink-2 hover:g-cyan shrink-0"
+                className="px-2 h-6 r-xs g-card g-ink-2 hover:g-cyan shrink-0"
               >
                 {node.title || node.rawId?.slice(0, 8) || '分支'}
                 {node.turnIndex ? ` (T${node.turnIndex})` : ''}
@@ -1569,7 +1569,7 @@ export const ChatScreen: React.FC = () => {
                 insertIntoComposer(`@conversation:${activeSession.rawId || activeSession.id} `);
                 showToast('已引用当前会话 ID');
               }}
-              className="ml-auto g-ghost px-2 min-h-[34px] text-[10.5px] g-ink-3 flex items-center gap-1 shrink-0"
+              className="ml-auto g-ghost px-2 h-6 text-[10.5px] g-ink-3 flex items-center gap-1 shrink-0"
             >
               <IconAt className="w-3 h-3" />
               <span>引用 ID</span>
@@ -1601,7 +1601,7 @@ export const ChatScreen: React.FC = () => {
                       revision: activeSession.goal!.revision,
                     })
                   }
-                  className="g-card min-h-[34px] px-2 r-xs text-[10.5px] font-mono g-ink-2"
+                  className="g-card h-6 px-2 r-xs text-[10.5px] font-mono g-ink-2"
                 >
                   暂停
                 </button>
@@ -1614,7 +1614,7 @@ export const ChatScreen: React.FC = () => {
                       revision: activeSession.goal!.revision,
                     })
                   }
-                  className="g-card min-h-[34px] px-2 r-xs text-[10.5px] font-mono g-cyan"
+                  className="g-card h-6 px-2 r-xs text-[10.5px] font-mono g-cyan"
                 >
                   恢复
                 </button>
@@ -1626,7 +1626,7 @@ export const ChatScreen: React.FC = () => {
                   setGoalMaxRoundsDraft(String(activeSession.goal?.maxGoalRounds || 10));
                   setGoalModalOpen(true);
                 }}
-                className="g-card min-h-[34px] px-2 r-xs text-[10.5px] font-mono g-cyan"
+                className="g-card h-6 px-2 r-xs text-[10.5px] font-mono g-cyan"
               >
                 管理
               </button>
@@ -1799,7 +1799,7 @@ export const ChatScreen: React.FC = () => {
                   setSelectionFloating(null);
                   showToast('已引用选中文本');
                 }}
-                className="g-ghost min-h-[34px] px-2 rounded-full text-[11px] font-mono g-ink-1 flex items-center gap-1"
+                className="g-ghost h-6 px-2 rounded-full text-[11px] font-mono g-ink-1 flex items-center gap-1"
               >
                 <span>❝ 引用</span>
               </button>
@@ -1813,7 +1813,7 @@ export const ChatScreen: React.FC = () => {
                   window.getSelection?.()?.removeAllRanges();
                   setSelectionFloating(null);
                 }}
-                className="g-ghost min-h-[34px] px-2 rounded-full text-[11px] font-mono g-cyan font-semibold flex items-center gap-1"
+                className="g-ghost h-6 px-2 rounded-full text-[11px] font-mono g-cyan font-semibold flex items-center gap-1"
               >
                 <IconMessage className="w-3 h-3" />
                 <span>Ask /btw</span>
@@ -1957,7 +1957,7 @@ export const ChatScreen: React.FC = () => {
                                 title="朗读回复"
                                 aria-label="朗读回复"
                                 onClick={() => handleSpeakText(msg)}
-                                className={`g-ghost min-w-[34px] min-h-[34px] flex items-center justify-center ${
+                                className={`g-ghost w-7 h-7 flex items-center justify-center ${
                                   speakingMsgId === msg.id ? 'g-cyan' : 'g-ink-3'
                                 }`}
                               >
@@ -1978,7 +1978,7 @@ export const ChatScreen: React.FC = () => {
                                   insertIntoComposer(`${quote}\n\n`);
                                   showToast('已引用到输入框');
                                 }}
-                                className="g-ghost min-w-[34px] min-h-[34px] flex items-center justify-center g-ink-3 text-[11px] font-mono"
+                                className="g-ghost w-7 h-7 flex items-center justify-center g-ink-3 text-[11px] font-mono"
                               >
                                 ❝
                               </button>
@@ -1992,7 +1992,7 @@ export const ChatScreen: React.FC = () => {
                                   setSideAnchorMsgId(msg.id);
                                   setSideOpen(true);
                                 }}
-                                className="g-ghost min-w-[34px] min-h-[34px] flex items-center justify-center g-ink-3"
+                                className="g-ghost w-7 h-7 flex items-center justify-center g-ink-3"
                               >
                                 <IconMessage className="w-3 h-3" />
                               </button>
@@ -2001,7 +2001,7 @@ export const ChatScreen: React.FC = () => {
                                 title="重试生成"
                                 aria-label="重试生成"
                                 onClick={() => void retryMessage(activeSession.id, msg.id)}
-                                className="g-ghost min-w-[34px] min-h-[34px] flex items-center justify-center g-ink-3"
+                                className="g-ghost w-7 h-7 flex items-center justify-center g-ink-3"
                               >
                                 <IconRestart className="w-3 h-3" />
                               </button>
@@ -2014,7 +2014,7 @@ export const ChatScreen: React.FC = () => {
                                   e.preventDefault();
                                   setCopyMenuMsgId(copyMenuMsgId === msg.id ? null : msg.id);
                                 }}
-                                className="g-ghost min-h-[34px] px-2 flex items-center gap-1 text-[11px] g-ink-2"
+                                className="g-ghost h-7 px-2 flex items-center gap-1 text-[11px] g-ink-2"
                               >
                                 {copiedId === msg.id ? (
                                   <IconCheck className="w-[12px] h-[12px] g-cyan" />
@@ -2029,7 +2029,7 @@ export const ChatScreen: React.FC = () => {
                                 data-copy-menu-trigger="1"
                                 aria-expanded={copyMenuMsgId === msg.id}
                                 onClick={() => setCopyMenuMsgId(copyMenuMsgId === msg.id ? null : msg.id)}
-                                className="g-ghost min-w-[34px] min-h-[34px] flex items-center justify-center g-ink-4"
+                                className="g-ghost w-5 h-7 flex items-center justify-center g-ink-4"
                               >
                                 <IconChevDown className="w-2.5 h-2.5" />
                               </button>
@@ -2111,7 +2111,7 @@ export const ChatScreen: React.FC = () => {
                             <button
                               type="button"
                               onClick={() => void retryMessage(activeSession.id, msg.id)}
-                              className="g-ghost px-2 min-h-[34px] g-cyan"
+                              className="g-ghost px-2 h-6 g-cyan"
                             >
                               重试本轮
                             </button>
@@ -2216,7 +2216,7 @@ export const ChatScreen: React.FC = () => {
                                     rating: feedback === 'positive' ? null : 'positive',
                                   })
                                 }
-                                className={`g-ghost min-w-[34px] min-h-[34px] px-1.5 flex items-center gap-1 ${
+                                className={`g-ghost h-6 px-1.5 flex items-center gap-1 ${
                                   feedback === 'positive' ? 'g-cyan' : 'g-ink-4'
                                 }`}
                               >
@@ -2230,7 +2230,7 @@ export const ChatScreen: React.FC = () => {
                                   setFeedbackReasons(msg.feedback?.reasons || []);
                                   setFeedbackComment(msg.feedback?.comment || '');
                                 }}
-                                className={`g-ghost min-w-[34px] min-h-[34px] px-1.5 flex items-center gap-1 ${
+                                className={`g-ghost h-6 px-1.5 flex items-center gap-1 ${
                                   feedback === 'negative' ? 'text-rose-400' : 'g-ink-4'
                                 }`}
                               >
@@ -2521,7 +2521,7 @@ export const ChatScreen: React.FC = () => {
                 type="button"
                 aria-label="关闭会话操作"
                 onClick={() => setMenuOpen(false)}
-                className="g-ghost min-w-[34px] min-h-[34px] r-xs flex items-center justify-center g-ink-3 shrink-0"
+                className="g-ghost w-7 h-7 r-xs flex items-center justify-center g-ink-3 shrink-0"
               >
                 <IconClose />
               </button>
@@ -2745,7 +2745,7 @@ export const ChatScreen: React.FC = () => {
                     aria-label="选择会话分组"
                     value={activeSession.groupId || ''}
                     onChange={(e) => void updateSession(activeSession.id, { groupId: e.target.value })}
-                    className="no-ios-zoom h-7 px-2 r-xs bg-[var(--g-glass-card)] border g-rule text-[12px] font-mono g-ink-1"
+                    className="h-8 px-2 r-xs bg-[var(--g-glass-card)] border g-rule text-[12px] font-mono g-ink-1"
                   >
                     <option value="">无分组</option>
                     {groups.map((g) => (
@@ -2822,7 +2822,7 @@ export const ChatScreen: React.FC = () => {
             role="dialog"
             aria-modal="true"
             aria-label="归档并移除会话"
-            className="g-sheet border g-rule-2 rounded-[14px] p-4 w-full max-w-sm max-h-[85dvh] overflow-y-auto space-y-3"
+            className="g-sheet border g-rule-2 r-sm p-4 w-full max-w-sm max-h-[85dvh] overflow-y-auto space-y-3"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-center justify-between gap-2">
@@ -2831,7 +2831,7 @@ export const ChatScreen: React.FC = () => {
                 type="button"
                 aria-label="关闭归档对话框"
                 onClick={() => setConfirmDeleteOpen(false)}
-                className="g-ghost min-w-[34px] min-h-[34px] flex items-center justify-center g-ink-3"
+                className="g-ghost w-7 h-7 r-xs flex items-center justify-center g-ink-3"
               >
                 <IconClose className="w-3.5 h-3.5" />
               </button>
@@ -2843,7 +2843,7 @@ export const ChatScreen: React.FC = () => {
               <button
                 type="button"
                 onClick={() => setConfirmDeleteOpen(false)}
-                className="g-ghost min-h-[36px] px-3 text-[12px]"
+                className="g-ghost h-8 r-xs px-3 text-[12px]"
               >
                 取消
               </button>
@@ -2853,7 +2853,7 @@ export const ChatScreen: React.FC = () => {
                   setConfirmDeleteOpen(false);
                   void updateSession(activeSession.id, { archived: true });
                 }}
-                className="g-card min-h-[36px] px-3 text-[12px]"
+                className="g-card h-8 r-xs px-3 text-[12px]"
               >
                 仅归档
               </button>
@@ -2865,7 +2865,7 @@ export const ChatScreen: React.FC = () => {
                   void deleteSession(id);
                   setScreen('home');
                 }}
-                className="min-h-[36px] px-3.5 rounded text-[12px] font-medium text-white"
+                className="h-8 r-xs px-3.5 text-[12px] font-medium text-white"
                 style={{ background: 'var(--g-red)' }}
               >
                 归档并移除
@@ -2888,7 +2888,7 @@ export const ChatScreen: React.FC = () => {
             role="dialog"
             aria-modal="true"
             aria-label="分叉新会话"
-            className="g-sheet border g-rule-2 rounded-[14px] p-4 w-full max-w-md max-h-[85dvh] overflow-y-auto space-y-3"
+            className="g-sheet border g-rule-2 r-sm p-4 w-full max-w-md max-h-[85dvh] overflow-y-auto space-y-3"
           >
             <div className="flex items-center justify-between">
               <span className="text-[14px] font-semibold g-ink-1">分叉新会话 (Fork Options)</span>
@@ -2896,7 +2896,7 @@ export const ChatScreen: React.FC = () => {
                 type="button"
                 aria-label="关闭 Fork 设置"
                 onClick={() => setForkModalOpen(false)}
-                className="g-ghost min-w-[34px] min-h-[34px] flex items-center justify-center"
+                className="g-ghost w-7 h-7 r-xs flex items-center justify-center"
               >
                 <IconClose />
               </button>
@@ -2931,7 +2931,7 @@ export const ChatScreen: React.FC = () => {
                 <select
                   value={forkTurnIdx}
                   onChange={(e) => setForkTurnIdx(Number(e.target.value))}
-                  className="h-8 px-2 rounded g-card border g-rule font-mono text-[11.5px] g-ink-1"
+                  className="h-8 px-2 r-xs g-card border g-rule font-mono text-[12px] g-ink-1"
                 >
                   {turns.map((t) => (
                     <option key={t.turnIndex} value={t.turnIndex}>
@@ -2959,7 +2959,7 @@ export const ChatScreen: React.FC = () => {
                   value={forkModel}
                   onChange={(e) => setForkModel(e.target.value)}
                   aria-label="模型覆盖"
-                  className="w-full h-8 px-2 r-xs g-card border g-rule text-[11.5px] font-mono g-ink-1 outline-none"
+                  className="w-full h-8 px-2 r-xs g-card border g-rule text-[12px] font-mono g-ink-1 outline-none"
                 >
                   <option value="">保持原模型</option>
                   {hostModels.map((m) => (
@@ -2987,7 +2987,7 @@ export const ChatScreen: React.FC = () => {
                   onChange={(e) => setForkBranch(e.target.value)}
                   placeholder="可选新分支名 (如 feat/fork-exp)"
                   aria-label="新分支名"
-                  className="w-full h-8 px-2.5 r-xs g-card-2 border g-rule text-[11.5px] font-mono g-ink-1 outline-none"
+                  className="w-full h-8 px-2.5 r-xs g-card-2 border g-rule text-[12px] font-mono g-ink-1 outline-none"
                 />
               )}
             </div>
@@ -2996,11 +2996,11 @@ export const ChatScreen: React.FC = () => {
               <button
                 type="button"
                 onClick={() => setForkModalOpen(false)}
-                className="g-ghost min-h-[36px] px-3 text-[12px]"
+                className="g-ghost h-8 r-xs px-3 text-[12px]"
               >
                 取消
               </button>
-              <button type="submit" className="g-cta min-h-[36px] px-4 text-[12px] font-medium">
+              <button type="submit" className="g-cta h-8 r-xs px-4 text-[12px] font-medium">
                 创建 Fork 分支
               </button>
             </div>
@@ -3020,7 +3020,7 @@ export const ChatScreen: React.FC = () => {
             role="dialog"
             aria-modal="true"
             aria-label="回退到指定轮次"
-            className="g-sheet border g-rule-2 rounded-[14px] p-4 w-full max-w-md max-h-[85dvh] overflow-y-auto space-y-3"
+            className="g-sheet border g-rule-2 r-sm p-4 w-full max-w-md max-h-[85dvh] overflow-y-auto space-y-3"
           >
             <div className="flex items-center justify-between gap-2">
               <div className="text-[14px] font-semibold g-ink-1">
@@ -3030,7 +3030,7 @@ export const ChatScreen: React.FC = () => {
                 type="button"
                 aria-label="关闭回退确认框"
                 onClick={() => setRewindModal(null)}
-                className="g-ghost min-w-[34px] min-h-[34px] flex items-center justify-center g-ink-3"
+                className="g-ghost w-7 h-7 r-xs flex items-center justify-center g-ink-3"
               >
                 <IconClose className="w-3.5 h-3.5" />
               </button>
@@ -3068,14 +3068,14 @@ export const ChatScreen: React.FC = () => {
               <button
                 type="button"
                 onClick={() => setRewindModal(null)}
-                className="g-ghost min-h-[36px] px-3 text-[12px]"
+                className="g-ghost h-8 r-xs px-3 text-[12px]"
               >
                 取消
               </button>
               <button
                 type="button"
                 onClick={() => void handleConfirmRewind()}
-                className="g-cta min-h-[36px] px-4 text-[12px] font-medium"
+                className="g-cta h-8 r-xs px-4 text-[12px] font-medium"
               >
                 确认回退
               </button>
@@ -3096,7 +3096,7 @@ export const ChatScreen: React.FC = () => {
             role="dialog"
             aria-modal="true"
             aria-label="选择分屏会话"
-            className="g-sheet border g-rule-2 rounded-[14px] p-4 w-full max-w-md max-h-[85dvh] flex flex-col space-y-3"
+            className="g-sheet border g-rule-2 r-sm p-4 w-full max-w-md max-h-[85dvh] flex flex-col space-y-3"
           >
             <div className="flex items-center justify-between">
               <span className="text-[14px] font-semibold g-ink-1">选择分屏会话 (Split View)</span>
@@ -3104,7 +3104,7 @@ export const ChatScreen: React.FC = () => {
                 type="button"
                 aria-label="关闭分屏会话选择"
                 onClick={() => setSplitPickerOpen(false)}
-                className="g-ghost min-w-[34px] min-h-[34px] flex items-center justify-center"
+                className="g-ghost w-7 h-7 r-xs flex items-center justify-center"
               >
                 <IconClose />
               </button>
@@ -3172,7 +3172,7 @@ export const ChatScreen: React.FC = () => {
             role="dialog"
             aria-modal="true"
             aria-label="反馈问题原因"
-            className="g-sheet border g-rule-2 rounded-[14px] p-4 w-full max-w-sm max-h-[85dvh] overflow-y-auto space-y-3"
+            className="g-sheet border g-rule-2 r-sm p-4 w-full max-w-sm max-h-[85dvh] overflow-y-auto space-y-3"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-center justify-between gap-2">
@@ -3181,7 +3181,7 @@ export const ChatScreen: React.FC = () => {
                 type="button"
                 aria-label="关闭反馈对话框"
                 onClick={() => setFeedbackModalMsgId(null)}
-                className="g-ghost min-w-[34px] min-h-[34px] flex items-center justify-center g-ink-3"
+                className="g-ghost w-7 h-7 r-xs flex items-center justify-center g-ink-3"
               >
                 <IconClose className="w-3.5 h-3.5" />
               </button>
@@ -3198,7 +3198,7 @@ export const ChatScreen: React.FC = () => {
                         prev.includes(tag) ? prev.filter((x) => x !== tag) : [...prev, tag],
                       )
                     }
-                    className={`px-2.5 min-h-[34px] rounded-full text-[11.5px] border ${
+                    className={`px-2.5 py-1 rounded-full text-[11.5px] border ${
                       on ? 'border-[var(--g-cyan-ring)] g-cyan bg-[var(--g-cyan-soft)]' : 'g-rule g-ink-2'
                     }`}
                   >
@@ -3213,7 +3213,7 @@ export const ChatScreen: React.FC = () => {
               onChange={(e) => setFeedbackComment(e.target.value)}
               placeholder="补充说明（可选）..."
               aria-label="补充反馈说明"
-              className="w-full p-2.5 rounded-lg bg-[var(--g-glass-card)] border g-rule-2 text-[12.5px] g-ink-1 outline-none resize-none"
+              className="w-full p-2.5 r-sm bg-[var(--g-glass-card)] border g-rule-2 text-[12px] g-ink-1 outline-none resize-none"
             />
             <div className="flex items-center justify-between gap-2">
               <button
@@ -3226,7 +3226,7 @@ export const ChatScreen: React.FC = () => {
                     rating: null,
                   });
                 }}
-                className="g-ghost min-h-[36px] px-2.5 text-[11.5px] text-rose-400"
+                className="g-ghost h-8 r-xs px-2.5 text-[11.5px] text-rose-400"
               >
                 清除评价
               </button>
@@ -3234,7 +3234,7 @@ export const ChatScreen: React.FC = () => {
                 <button
                   type="button"
                   onClick={() => setFeedbackModalMsgId(null)}
-                  className="g-ghost min-h-[36px] px-3 text-[12px]"
+                  className="g-ghost h-8 r-xs px-3 text-[12px]"
                 >
                   取消
                 </button>
@@ -3250,7 +3250,7 @@ export const ChatScreen: React.FC = () => {
                       comment: feedbackComment.trim() || undefined,
                     });
                   }}
-                  className="g-cta min-h-[36px] px-4 text-[12px]"
+                  className="g-cta h-8 r-xs px-4 text-[12px]"
                 >
                   保存反馈
                 </button>
@@ -3273,7 +3273,7 @@ export const ChatScreen: React.FC = () => {
             role="dialog"
             aria-modal="true"
             aria-label="DSH 会话 Goal 管理"
-            className="g-sheet border g-rule-2 rounded-[14px] p-4 w-full max-w-md max-h-[85dvh] overflow-y-auto space-y-3"
+            className="g-sheet border g-rule-2 r-sm p-4 w-full max-w-md max-h-[85dvh] overflow-y-auto space-y-3"
           >
             <div className="flex items-center justify-between">
               <span className="text-[14px] font-semibold g-ink-1">
@@ -3283,7 +3283,7 @@ export const ChatScreen: React.FC = () => {
                 type="button"
                 onClick={() => setGoalModalOpen(false)}
                 aria-label="关闭 Goal 弹窗"
-                className="g-ghost min-w-[34px] min-h-[34px] flex items-center justify-center"
+                className="g-ghost w-7 h-7 r-xs flex items-center justify-center"
               >
                 <IconClose />
               </button>
@@ -3295,7 +3295,7 @@ export const ChatScreen: React.FC = () => {
               placeholder="描述多轮自动续跑的最终达成目标..."
               aria-label="Goal 目标描述"
               required
-              className="w-full p-2.5 rounded-lg bg-[var(--g-glass-card)] border g-rule-2 text-[12.5px] g-ink-1 outline-none resize-none"
+              className="w-full p-2.5 r-sm bg-[var(--g-glass-card)] border g-rule-2 text-[12px] g-ink-1 outline-none resize-none"
             />
             <div className="flex items-center justify-between gap-2 text-[12px] font-mono">
               <span className="g-ink-3">最大自动续跑轮数 (maxGoalRounds):</span>
@@ -3306,7 +3306,7 @@ export const ChatScreen: React.FC = () => {
                 value={goalMaxRoundsDraft}
                 onChange={(e) => setGoalMaxRoundsDraft(e.target.value)}
                 aria-label="最大自动续跑轮数"
-                className="w-20 h-8 px-2 rounded g-card border g-rule g-ink-1 text-center"
+                className="w-20 h-8 px-2 r-xs g-card border g-rule g-ink-1 text-[12px] text-center"
               />
             </div>
             <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
@@ -3320,7 +3320,7 @@ export const ChatScreen: React.FC = () => {
                         revision: activeSession.goal!.revision,
                       }).then((ok) => ok && setGoalModalOpen(false))
                     }
-                    className="g-card min-h-[36px] px-2.5 text-[11.5px] font-mono text-emerald-400"
+                    className="g-card h-8 r-xs px-2.5 text-[11.5px] font-mono text-emerald-400"
                   >
                     标记完成
                   </button>
@@ -3332,7 +3332,7 @@ export const ChatScreen: React.FC = () => {
                         revision: activeSession.goal!.revision,
                       }).then((ok) => ok && setGoalModalOpen(false))
                     }
-                    className="g-ghost min-h-[36px] px-2.5 text-[11.5px] font-mono text-rose-400"
+                    className="g-ghost h-8 r-xs px-2.5 text-[11.5px] font-mono text-rose-400"
                   >
                     清除
                   </button>
@@ -3341,7 +3341,7 @@ export const ChatScreen: React.FC = () => {
               <button
                 type="submit"
                 disabled={!goalObjectiveDraft.trim()}
-                className="g-cta ml-auto min-h-[36px] px-4 text-[12px] font-medium disabled:opacity-40"
+                className="g-cta ml-auto h-8 r-xs px-4 text-[12px] font-medium disabled:opacity-40"
               >
                 {activeSession.goal ? '保存修改' : '启动 Goal'}
               </button>
@@ -3374,7 +3374,7 @@ export const ChatScreen: React.FC = () => {
             role="dialog"
             aria-modal="true"
             aria-label="重命名会话与标签"
-            className="g-sheet border g-rule-2 rounded-[14px] p-4 w-full max-w-sm max-h-[85dvh] overflow-y-auto space-y-3"
+            className="g-sheet border g-rule-2 r-sm p-4 w-full max-w-sm max-h-[85dvh] overflow-y-auto space-y-3"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-center justify-between gap-2">
@@ -3383,7 +3383,7 @@ export const ChatScreen: React.FC = () => {
                 type="button"
                 aria-label="关闭重命名对话框"
                 onClick={() => setRenameOpen(false)}
-                className="g-ghost min-w-[34px] min-h-[34px] flex items-center justify-center g-ink-3"
+                className="g-ghost w-7 h-7 r-xs flex items-center justify-center g-ink-3"
               >
                 <IconClose className="w-3.5 h-3.5" />
               </button>
@@ -3394,7 +3394,7 @@ export const ChatScreen: React.FC = () => {
               onChange={(e) => setRenameText(e.target.value)}
               autoFocus
               aria-label="会话标题"
-              className="w-full h-9 px-3 rounded-lg bg-[var(--g-glass-card)] border g-rule-2 text-[14px] g-ink-1 outline-none focus:border-[var(--g-cyan-ring)]"
+              className="w-full h-8 px-3 r-sm bg-[var(--g-glass-card)] border g-rule-2 text-[12px] g-ink-1 outline-none focus:border-[var(--g-cyan-ring)]"
             />
             <input
               type="text"
@@ -3402,17 +3402,17 @@ export const ChatScreen: React.FC = () => {
               onChange={(e) => setRenameTagsDraft(e.target.value)}
               placeholder="标签（逗号分隔，清空保存即可清除全部标签）"
               aria-label="会话标签"
-              className="w-full h-9 px-3 rounded-lg bg-[var(--g-glass-card)] border g-rule-2 text-[12.5px] font-mono g-ink-1 outline-none"
+              className="w-full h-8 px-3 r-sm bg-[var(--g-glass-card)] border g-rule-2 text-[12px] font-mono g-ink-1 outline-none"
             />
             <div className="flex items-center justify-end gap-2">
               <button
                 type="button"
                 onClick={() => setRenameOpen(false)}
-                className="g-ghost min-h-[36px] px-3 rounded-lg text-[12.5px] g-ink-2"
+                className="g-ghost h-8 r-xs px-3 text-[12px] g-ink-2"
               >
                 取消
               </button>
-              <button type="submit" className="g-cta min-h-[36px] px-4 rounded-lg text-[12.5px] font-medium">
+              <button type="submit" className="g-cta h-8 r-xs px-4 text-[12px] font-medium">
                 保存
               </button>
             </div>
@@ -3562,7 +3562,7 @@ const ApprovalBar: React.FC<ApprovalBarProps> = ({
                   disabled={safeIdx === 0}
                   aria-label="上一条审批"
                   onClick={() => setPageIdx((i) => Math.max(0, i - 1))}
-                  className="g-ghost min-w-[34px] min-h-[34px] flex items-center justify-center disabled:opacity-30"
+                  className="g-ghost w-6 h-6 flex items-center justify-center disabled:opacity-30"
                 >
                   ←
                 </button>
@@ -3574,7 +3574,7 @@ const ApprovalBar: React.FC<ApprovalBarProps> = ({
                   disabled={safeIdx >= approvals.length - 1}
                   aria-label="下一条审批"
                   onClick={() => setPageIdx((i) => Math.min(approvals.length - 1, i + 1))}
-                  className="g-ghost min-w-[34px] min-h-[34px] flex items-center justify-center disabled:opacity-30"
+                  className="g-ghost w-6 h-6 flex items-center justify-center disabled:opacity-30"
                 >
                   →
                 </button>
@@ -3624,7 +3624,7 @@ const ApprovalBar: React.FC<ApprovalBarProps> = ({
                 aria-label="编辑始终允许范围前缀"
                 value={editedScope}
                 onChange={(e) => onUpdateDraft(approval.id, { editedScope: e.target.value })}
-                className="flex-1 h-7 px-2 rounded bg-[var(--g-glass-card)] border g-rule text-[11px] font-mono g-cyan outline-none focus:border-[var(--g-cyan-ring)]"
+                className="flex-1 h-8 px-2 r-xs bg-[var(--g-glass-card)] border g-rule text-[12px] font-mono g-cyan outline-none focus:border-[var(--g-cyan-ring)]"
               />
             </div>
           )}
@@ -3644,7 +3644,7 @@ const ApprovalBar: React.FC<ApprovalBarProps> = ({
                 value={rejectFeedback}
                 onChange={(e) => onUpdateDraft(approval.id, { rejectFeedback: e.target.value })}
                 placeholder="输入拒绝原因或替代指令反馈给 Agent (可选)..."
-                className="flex-1 h-7 px-2.5 rounded bg-[var(--g-glass-card)] border g-rule-2 text-[11.5px] g-ink-1 outline-none"
+                className="flex-1 h-8 px-2.5 r-xs bg-[var(--g-glass-card)] border g-rule-2 text-[12px] g-ink-1 outline-none"
               />
             </div>
           )}
@@ -3692,7 +3692,7 @@ const ApprovalBar: React.FC<ApprovalBarProps> = ({
               <button
                 type="button"
                 onClick={() => setShowRejectBox((v) => !v)}
-                className="g-ghost min-h-[36px] px-2 text-[10.5px] font-mono g-ink-3"
+                className="g-ghost h-8 px-2 text-[10.5px] font-mono g-ink-3"
               >
                 {showRejectBox ? '收起附言' : '+ 拒绝附言'}
               </button>

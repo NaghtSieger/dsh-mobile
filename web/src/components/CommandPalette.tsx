@@ -465,7 +465,7 @@ export const CommandPalette: React.FC = () => {
         role="dialog"
         aria-modal="true"
         aria-label="命令面板"
-        className="g-sheet border g-rule-2 rounded-[14px] w-full max-w-lg overflow-hidden shadow-2xl anim-sheet flex flex-col max-h-[78dvh]"
+        className="g-sheet border g-rule-2 r-sm w-full max-w-lg overflow-hidden shadow-2xl anim-sheet flex flex-col max-h-[78dvh]"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="px-3 py-2.5 border-b g-rule flex items-center gap-2">

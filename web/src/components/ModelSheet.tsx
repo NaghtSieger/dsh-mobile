@@ -452,7 +452,7 @@ export const ModelSheet: React.FC = () => {
         </div>
 
         {/* 3 PRTS Tabs: 模型 | 模式与思考 | 编排 & Agent */}
-        <div className="px-3 h-10 border-b g-rule flex items-center gap-1 shrink-0 overflow-x-auto no-scrollbar">
+        <div className="px-3 border-b g-rule flex items-center gap-1 shrink-0 overflow-x-auto no-scrollbar">
           {(
             [
               { id: 'models', label: `模型 (${hostModels.length})` },
@@ -466,7 +466,7 @@ export const ModelSheet: React.FC = () => {
                 key={t.id}
                 type="button"
                 onClick={() => setActiveTab(t.id)}
-                className={`relative h-full px-3 text-[12px] font-medium whitespace-nowrap transition shrink-0 ${
+                className={`relative h-8 px-2.5 whitespace-nowrap shrink-0 text-[12px] font-medium transition ${
                   on ? 'g-cyan font-semibold' : 'g-ink-3 hover:g-ink-1'
                 }`}
               >
@@ -499,7 +499,7 @@ export const ModelSheet: React.FC = () => {
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
                 placeholder="搜索模型名称或家族 (如 Neon, Sonnet, Opus, Flash)..."
-                className="w-full h-9 pl-8 pr-3 r-sm g-card text-[12.5px] g-ink-1 outline-none focus:border-[var(--g-cyan-ring)]"
+                className="w-full h-8 pl-8 pr-3 r-sm g-card text-[12px] g-ink-1 outline-none focus:border-[var(--g-cyan-ring)]"
               />
             </div>
             {hostModels.length > routableModels.length && (
@@ -696,7 +696,7 @@ export const ModelSheet: React.FC = () => {
               aria-label="选择自定义角色代理"
               value={currentAgent}
               onChange={(e) => void handleSelectAgent(e.target.value)}
-              className="w-full h-9 px-2.5 r-sm g-card text-[12px] font-mono g-ink-1 outline-none focus:border-[var(--g-cyan-ring)]"
+              className="w-full h-8 px-2.5 r-sm g-card text-[12px] font-mono g-ink-1 outline-none focus:border-[var(--g-cyan-ring)]"
             >
               <option value="">默认通用 Agent (DSH Default)</option>
               {agents.map((ag) => (
@@ -944,7 +944,6 @@ export const NewSessionSheet: React.FC = () => {
   const [permissionPresetId, setPermissionPresetId] = useState('');
   const [hostAgentPresets, setHostAgentPresets] = useState<AgentPresetEntry[] | null>(null);
   const [hostPermissionPresets, setHostPermissionPresets] = useState<PermissionPresetOption[] | null>(null);
-  const [agents, setAgents] = useState<CustomAgentItem[]>([]);
   const [title, setTitle] = useState('');
   const [prompt, setPrompt] = useState('');
   const [creating, setCreating] = useState(false);
@@ -963,11 +962,7 @@ export const NewSessionSheet: React.FC = () => {
     if (!hostId) return;
     void refreshProjects(hostId);
     if (!modelsByHost[hostId]) void refreshModels(hostId);
-    api
-      .listAgents(hostId, workspace || undefined)
-      .then((list) => setAgents(list))
-      .catch(() => setAgents([]));
-  }, [hostId, workspace, refreshProjects, refreshModels, modelsByHost]);
+  }, [hostId, refreshProjects, refreshModels, modelsByHost]);
 
   useEffect(() => {
     if (!hostId) {
@@ -1231,7 +1226,7 @@ export const NewSessionSheet: React.FC = () => {
           </div>
 
           {/* 3-Way Source Switcher: Folders | Projects | Clone Repo */}
-          <div className="grid grid-cols-3 gap-1 p-1 rounded-lg g-card border g-rule text-[11.5px] font-medium">
+          <div className="grid grid-cols-3 gap-1 p-1 r-sm g-card border g-rule text-[11.5px] font-medium">
             <button
               type="button"
               onClick={() => setSourceTab('folders')}
@@ -1282,7 +1277,7 @@ export const NewSessionSheet: React.FC = () => {
                   onChange={(e) => setWorkspace(e.target.value)}
                   placeholder="~/Projects/my-app"
                   required
-                  className="w-full px-2.5 py-2 r-sm g-card text-[12px] font-mono g-ink-1 outline-none focus:border-[var(--g-cyan-ring)]"
+                  className="w-full h-8 px-2.5 r-sm g-card text-[12px] font-mono g-ink-1 outline-none focus:border-[var(--g-cyan-ring)]"
                 />
                 {selectedHost && selectedHost.defaultWorkspaces.length > 0 && (
                   <div className="flex flex-wrap gap-1 mt-1.5">
@@ -1342,7 +1337,7 @@ export const NewSessionSheet: React.FC = () => {
                       }
                     }}
                     placeholder="输入额外工作区目录并点击 + 添加..."
-                    className="flex-1 h-8 px-2.5 r-sm g-card text-[11.5px] font-mono g-ink-1 outline-none"
+                    className="flex-1 h-8 px-2.5 r-sm g-card text-[12px] font-mono g-ink-1 outline-none"
                   />
                   <button
                     type="button"
@@ -1366,7 +1361,7 @@ export const NewSessionSheet: React.FC = () => {
                   value={projectNameDraft}
                   onChange={(e) => setProjectNameDraft(e.target.value)}
                   placeholder={`保存为项目 (默认名: ${workspaceBaseName(workspace || 'project')})`}
-                  className="flex-1 h-7 px-2 r-xs g-card text-[11px] g-ink-1 outline-none"
+                  className="flex-1 h-7 px-2 r-xs g-card text-[11.5px] g-ink-1 outline-none"
                 />
                 <button
                   type="button"
@@ -1443,7 +1438,7 @@ export const NewSessionSheet: React.FC = () => {
                   value={cloneGitUrl}
                   onChange={(e) => setCloneGitUrl(e.target.value)}
                   placeholder="git@github.com:org/repo.git 或 https://..."
-                  className="w-full h-8 px-2.5 r-xs g-card-2 border g-rule text-[11.5px] font-mono g-ink-1 outline-none"
+                  className="w-full h-7 px-2.5 r-xs g-card-2 border g-rule text-[11.5px] font-mono g-ink-1 outline-none"
                 />
               </div>
 
@@ -1457,7 +1452,7 @@ export const NewSessionSheet: React.FC = () => {
                     value={cloneTargetPath}
                     onChange={(e) => setCloneTargetPath(e.target.value)}
                     placeholder="~/Projects/cloned-repo"
-                    className="w-full h-8 px-2.5 r-xs g-card-2 border g-rule text-[11.5px] font-mono g-ink-1 outline-none"
+                    className="w-full h-7 px-2.5 r-xs g-card-2 border g-rule text-[11.5px] font-mono g-ink-1 outline-none"
                   />
                 </div>
                 <div>
@@ -1467,7 +1462,7 @@ export const NewSessionSheet: React.FC = () => {
                     value={cloneBranch}
                     onChange={(e) => setCloneBranch(e.target.value)}
                     placeholder="main"
-                    className="w-full h-8 px-2 r-xs g-card-2 border g-rule text-[11.5px] font-mono g-ink-1 outline-none"
+                    className="w-full h-7 px-2 r-xs g-card-2 border g-rule text-[11.5px] font-mono g-ink-1 outline-none"
                   />
                 </div>
               </div>
@@ -1486,14 +1481,14 @@ export const NewSessionSheet: React.FC = () => {
             </div>
           )}
 
-          {/* Model + Thinking Effort + Mode + Agent (VER-01, CHAT-14) */}
+          {/* Model and DSH presets */}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-            <div>
+            <div className="sm:col-span-2">
               <label className="block text-[11px] font-mono g-ink-3 mb-1">模型</label>
               <select
                 value={model}
                 onChange={(e) => handleModelChange(e.target.value)}
-                className="w-full h-9 px-2.5 r-sm g-card text-[12px] font-mono g-ink-1 outline-none focus:border-[var(--g-cyan-ring)]"
+                className="w-full h-8 px-2.5 r-sm g-card text-[12px] font-mono g-ink-1 outline-none focus:border-[var(--g-cyan-ring)]"
               >
                 <option value="">默认模型</option>
                 {hostModels.map((m) => (
@@ -1505,29 +1500,11 @@ export const NewSessionSheet: React.FC = () => {
             </div>
 
             <div>
-              <label className="block text-[11px] font-mono g-ink-3 mb-1">角色 Agent (--agent)</label>
-              <select
-                value={agent}
-                onChange={(e) => setAgent(e.target.value)}
-                className="w-full h-9 px-2.5 r-sm g-card text-[12px] font-mono g-ink-1 outline-none focus:border-[var(--g-cyan-ring)]"
-              >
-                <option value="">默认通用 Agent</option>
-                {agents.map((ag) => (
-                  <option key={ag.id || ag.name} value={ag.name}>
-                    {ag.name} ({ag.scope})
-                  </option>
-                ))}
-              </select>
-            </div>
-          </div>
-
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-            <div>
-              <label className="block text-[11px] font-mono g-ink-3 mb-1">DSH Agent 预设 (agentPresetId)</label>
+              <label className="block text-[11px] font-mono g-ink-3 mb-1">DSH Agent 预设</label>
               <select
                 value={agentPresetId}
                 onChange={(e) => setAgentPresetId(e.target.value)}
-                className="w-full h-9 px-2.5 r-sm g-card text-[12px] font-mono g-ink-1 outline-none focus:border-[var(--g-cyan-ring)]"
+                className="w-full h-8 px-2.5 r-sm g-card text-[12px] font-mono g-ink-1 outline-none focus:border-[var(--g-cyan-ring)]"
               >
                 <option value="">默认预设</option>
                 {availableAgentPresets.map((preset) => (
@@ -1540,11 +1517,11 @@ export const NewSessionSheet: React.FC = () => {
               </select>
             </div>
             <div>
-              <label className="block text-[11px] font-mono g-ink-3 mb-1">DSH 权限预设 (permissionPresetId)</label>
+              <label className="block text-[11px] font-mono g-ink-3 mb-1">DSH 权限预设</label>
               <select
                 value={permissionPresetId}
                 onChange={(e) => setPermissionPresetId(e.target.value)}
-                className="w-full h-9 px-2.5 r-sm g-card text-[12px] font-mono g-ink-1 outline-none focus:border-[var(--g-cyan-ring)]"
+                className="w-full h-8 px-2.5 r-sm g-card text-[12px] font-mono g-ink-1 outline-none focus:border-[var(--g-cyan-ring)]"
               >
                 <option value="">继承默认权限</option>
                 {availablePermissionPresets.map((preset) => (
@@ -1602,7 +1579,7 @@ export const NewSessionSheet: React.FC = () => {
               value={title}
               onChange={(e) => setTitle(e.target.value)}
               placeholder="留空则按首条指令自动命名"
-              className="w-full px-2.5 py-2 r-sm g-card text-[12.5px] g-ink-1 outline-none focus:border-[var(--g-cyan-ring)]"
+              className="w-full h-8 px-2.5 r-sm g-card text-[12px] g-ink-1 outline-none focus:border-[var(--g-cyan-ring)]"
             />
           </div>
 
@@ -1644,7 +1621,7 @@ export const NewSessionSheet: React.FC = () => {
           onClick={() => setBrowserOpenFor(null)}
         >
           <div
-            className="g-sheet border g-rule-2 rounded-[14px] p-3.5 w-full max-w-md max-h-[75dvh] flex flex-col space-y-2.5"
+            className="g-sheet border g-rule-2 r-sm p-3.5 w-full max-w-md max-h-[75dvh] flex flex-col space-y-2.5"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-center justify-between gap-2">
@@ -1669,7 +1646,7 @@ export const NewSessionSheet: React.FC = () => {
                     void loadRemoteDir(browserPath);
                   }
                 }}
-                className="flex-1 h-8 px-2.5 r-xs g-card border g-rule text-[11.5px] font-mono g-ink-1 outline-none"
+                className="flex-1 h-7 px-2.5 r-xs g-card border g-rule text-[11.5px] font-mono g-ink-1 outline-none"
               />
               <button
                 type="button"

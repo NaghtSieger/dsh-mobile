@@ -1397,7 +1397,7 @@ export const Composer: React.FC<ComposerProps> = ({
             type="button"
             onClick={() => setQuickPickerOpen((v) => !v)}
             aria-label="选择快速启动项目或工作区"
-            className="g-card g-press min-h-[34px] px-2.5 rounded-full flex items-center gap-1.5 text-[11px] font-mono g-ink-1 border g-rule-2 max-w-[75%]"
+            className="g-card g-press h-7 px-2.5 rounded-full flex items-center gap-1.5 text-[11px] font-mono g-ink-1 border g-rule-2 max-w-[75%]"
           >
             <IconFolder className="w-3 h-3 g-cyan shrink-0" />
             <span className="truncate">
@@ -1411,7 +1411,7 @@ export const Composer: React.FC<ComposerProps> = ({
           <button
             type="button"
             onClick={() => setOverlay('new-session')}
-            className="g-ghost min-h-[34px] px-2 rounded-full text-[10.5px] font-mono g-cyan flex items-center gap-1 shrink-0"
+            className="g-ghost h-7 px-2 rounded-full text-[10.5px] font-mono g-cyan flex items-center gap-1 shrink-0"
           >
             <IconPlus className="w-3 h-3" />
             <span>多目录 / 克隆</span>
@@ -1422,7 +1422,7 @@ export const Composer: React.FC<ComposerProps> = ({
               ref={quickPickerRef}
               role="dialog"
               aria-label="选择快速启动环境"
-              className="absolute left-0 bottom-full mb-1.5 w-72 max-w-[90vw] max-h-[60dvh] overflow-y-auto g-sheet border g-rule-2 rounded-[14px] p-2.5 space-y-2 shadow-2xl z-30 anim-sheet"
+              className="absolute left-0 bottom-full mb-1.5 w-72 max-w-[90vw] max-h-[60dvh] overflow-y-auto g-sheet border g-rule-2 r-sm p-2.5 space-y-2 shadow-2xl z-30 anim-sheet"
             >
               <div className="flex items-center justify-between text-[10.5px] font-mono g-ink-3">
                 <span>选择环境 · 项目 · 工作区</span>
@@ -1430,7 +1430,7 @@ export const Composer: React.FC<ComposerProps> = ({
                   type="button"
                   onClick={() => setQuickPickerOpen(false)}
                   aria-label="关闭快速启动选择器"
-                  className="g-ghost min-w-[34px] min-h-[34px] flex items-center justify-center"
+                  className="g-ghost w-6 h-6 flex items-center justify-center"
                 >
                   <IconClose className="w-3 h-3" />
                 </button>
@@ -1542,7 +1542,7 @@ export const Composer: React.FC<ComposerProps> = ({
                         });
                         setEditingQueueId(null);
                       }}
-                      className="g-ghost min-w-[34px] min-h-[34px] px-2 text-[11px] g-cyan"
+                      className="g-ghost h-7 px-2 text-[11px] g-cyan"
                     >
                       <IconCheck className="w-3 h-3" />
                     </button>
@@ -1562,7 +1562,7 @@ export const Composer: React.FC<ComposerProps> = ({
                             onClick={() =>
                               setEditingQueueImages((prev) => prev.filter((_, idx) => idx !== ii))
                             }
-                            className="min-w-[34px] min-h-[34px] text-rose-400"
+                            className="text-rose-400"
                           >
                             ×
                           </button>
@@ -1581,7 +1581,7 @@ export const Composer: React.FC<ComposerProps> = ({
                             onClick={() =>
                               setEditingQueueAttachments((prev) => prev.filter((_, idx) => idx !== ai))
                             }
-                            className="min-w-[34px] min-h-[34px] text-rose-400"
+                            className="text-rose-400"
                           >
                             ×
                           </button>
@@ -1627,7 +1627,7 @@ export const Composer: React.FC<ComposerProps> = ({
                         disabled={qIdx === 0}
                         aria-label="队列上移"
                         onClick={() => void handleMoveQueueItem(q.id, 'up')}
-                        className="g-ghost min-w-[34px] min-h-[34px] text-[10px] font-mono disabled:opacity-30"
+                        className="g-ghost w-5 h-6 text-[10px] font-mono disabled:opacity-30"
                       >
                         ↑
                       </button>
@@ -1636,7 +1636,7 @@ export const Composer: React.FC<ComposerProps> = ({
                         disabled={qIdx === queuedMessages.length - 1}
                         aria-label="队列下移"
                         onClick={() => void handleMoveQueueItem(q.id, 'down')}
-                        className="g-ghost min-w-[34px] min-h-[34px] text-[10px] font-mono disabled:opacity-30"
+                        className="g-ghost w-5 h-6 text-[10px] font-mono disabled:opacity-30"
                       >
                         ↓
                       </button>
@@ -1647,7 +1647,7 @@ export const Composer: React.FC<ComposerProps> = ({
                     type="button"
                     title="插队引导当前运行回合 (DSH Steer)"
                     onClick={() => void steerQueuedPrompt(session.id, q.id)}
-                    className="g-ghost min-h-[34px] px-2 text-[10px] font-mono g-ochre shrink-0"
+                    className="g-ghost h-6 px-1.5 text-[10px] font-mono g-ochre shrink-0"
                   >
                     引导
                   </button>
@@ -1655,7 +1655,7 @@ export const Composer: React.FC<ComposerProps> = ({
                     type="button"
                     title="立即发送"
                     onClick={() => void sendQueuedNow(session.id, q.id)}
-                    className="g-ghost min-h-[34px] px-2 text-[10px] font-mono g-cyan shrink-0"
+                    className="g-ghost h-6 px-1.5 text-[10px] font-mono g-cyan shrink-0"
                   >
                     立即发
                   </button>
@@ -1669,7 +1669,7 @@ export const Composer: React.FC<ComposerProps> = ({
                       setEditingQueueAttachments(q.attachments || []);
                     }}
                     aria-label="编辑队列消息"
-                    className="g-ghost min-w-[34px] min-h-[34px] flex items-center justify-center g-ink-3 shrink-0"
+                    className="g-ghost w-6 h-6 flex items-center justify-center g-ink-3 shrink-0"
                   >
                     <IconEdit className="w-3 h-3" />
                   </button>
@@ -1678,7 +1678,7 @@ export const Composer: React.FC<ComposerProps> = ({
                     title="移除队列消息"
                     onClick={() => void deleteQueuedPrompt(session.id, q.id)}
                     aria-label="移除队列消息"
-                    className="g-ghost min-w-[34px] min-h-[34px] flex items-center justify-center text-rose-400 shrink-0"
+                    className="g-ghost w-6 h-6 flex items-center justify-center text-rose-400 shrink-0"
                   >
                     <IconTrash className="w-3 h-3" />
                   </button>
@@ -1713,7 +1713,7 @@ export const Composer: React.FC<ComposerProps> = ({
                   dictationLang: e.target.value as 'auto' | 'zh-CN' | 'en-US' | 'ja-JP',
                 })
               }
-              className="no-ios-zoom min-h-[34px] px-2 r-xs bg-[var(--g-glass-card-2)] border g-rule text-[10.5px] font-mono g-ink-2 outline-none shrink-0"
+              className="h-6 px-1.5 r-xs bg-[var(--g-glass-card-2)] border g-rule text-[10.5px] font-mono g-ink-2 outline-none shrink-0"
             >
               <option value="auto">Auto</option>
               <option value="zh-CN">中文</option>
@@ -1724,7 +1724,7 @@ export const Composer: React.FC<ComposerProps> = ({
               <button
                 type="button"
                 onClick={handleToggleVoice}
-                className="g-ghost px-2 min-h-[34px] text-[10.5px] font-mono text-rose-400 shrink-0"
+                className="g-ghost px-2 h-6 text-[10.5px] font-mono text-rose-400 shrink-0"
               >
                 停止
               </button>
@@ -1733,7 +1733,7 @@ export const Composer: React.FC<ComposerProps> = ({
               <button
                 type="button"
                 onClick={handleToggleVoice}
-                className="g-ghost px-2 min-h-[34px] text-[11px] font-mono g-cyan shrink-0"
+                className="g-ghost px-2 h-6 text-[11px] font-mono g-cyan shrink-0"
               >
                 重试
               </button>
@@ -1744,7 +1744,7 @@ export const Composer: React.FC<ComposerProps> = ({
 
       {/* @ Mention Autocomplete Popup (All 10 Categories + #L10-20 Line Ranges) */}
       {showMentionPopup && (
-        <div className="absolute left-0 right-0 bottom-full mb-1.5 g-sheet border g-rule-2 rounded-[14px] overflow-hidden max-h-68 flex flex-col anim-sheet z-30">
+        <div className="absolute left-0 right-0 bottom-full mb-1.5 g-sheet border g-rule-2 r-sm overflow-hidden max-h-68 flex flex-col anim-sheet z-30">
           <div className="px-3 py-1.5 border-b g-rule flex items-center justify-between text-[10px] font-mono g-ink-3">
             <span className="flex items-center gap-1.5">
               <span className="prts-inv">@</span>
@@ -1760,7 +1760,7 @@ export const Composer: React.FC<ComposerProps> = ({
                 setMentionForced(false);
                 setMentionDismissed(true);
               }}
-              className="g-ghost min-w-[34px] min-h-[34px] rounded-lg flex items-center justify-center"
+              className="g-ghost w-7 h-7 r-xs flex items-center justify-center"
             >
               <IconClose className="w-3.5 h-3.5" />
             </button>
@@ -1771,7 +1771,7 @@ export const Composer: React.FC<ComposerProps> = ({
                 key={cat.id}
                 type="button"
                 onClick={() => setMentionCategory(cat.id)}
-                className={`min-h-[34px] px-2.5 rounded-full text-[10.5px] font-mono shrink-0 border ${
+                className={`h-6 px-2 rounded-full text-[10.5px] font-mono shrink-0 border ${
                   mentionCategory === cat.id
                     ? 'border-[var(--g-cyan-ring)] bg-[var(--g-cyan-soft)] g-cyan font-semibold'
                     : 'border-transparent g-ink-3'
@@ -1812,7 +1812,7 @@ export const Composer: React.FC<ComposerProps> = ({
 
       {/* Slash Command Autocomplete Popup (supports Stacked Commands, Tab completion & inputHint) */}
       {showSlashPopup && (
-        <div className="absolute left-0 right-0 bottom-full mb-1.5 g-sheet border g-rule-2 rounded-[14px] overflow-hidden max-h-60 flex flex-col anim-sheet z-30">
+        <div className="absolute left-0 right-0 bottom-full mb-1.5 g-sheet border g-rule-2 r-sm overflow-hidden max-h-60 flex flex-col anim-sheet z-30">
           <div className="px-3 py-1.5 border-b g-rule flex items-center justify-between text-[10px] font-mono g-ink-3">
             <span className="flex items-center gap-1.5">
               <span className="prts-inv">CMD</span>
@@ -1832,7 +1832,7 @@ export const Composer: React.FC<ComposerProps> = ({
                 setSlashOpen(false);
                 if (slashQuery !== null) setSlashDismissedQuery(slashQuery);
               }}
-              className="g-ghost min-w-[34px] min-h-[34px] rounded-lg flex items-center justify-center"
+              className="g-ghost w-7 h-7 r-xs flex items-center justify-center"
             >
               <IconClose className="w-3.5 h-3.5" />
             </button>
@@ -1896,7 +1896,7 @@ export const Composer: React.FC<ComposerProps> = ({
           pendingMcpContexts.length > 0) && (
           <div className="px-3 pt-2.5 flex items-center gap-2 overflow-x-auto no-scrollbar">
             {images.map((img, i) => (
-              <div key={`img-${i}`} className="relative w-12 h-12 shrink-0 rounded-lg overflow-hidden border g-rule-2 g-card">
+              <div key={`img-${i}`} className="relative w-12 h-12 shrink-0 r-sm overflow-hidden border g-rule-2 g-card">
                 <img
                   src={img.data ? `data:${img.mimeType};base64,${img.data}` : img.url || ''}
                   alt={img.name || `img-${i + 1}`}
@@ -1905,7 +1905,7 @@ export const Composer: React.FC<ComposerProps> = ({
                 <button
                   type="button"
                   onClick={() => setImages((prev) => prev.filter((_, idx) => idx !== i))}
-                  className="absolute top-0 right-0 min-w-[34px] min-h-[34px] bg-black/80 text-white flex items-center justify-center"
+                  className="absolute top-0 right-0 w-6 h-6 bg-black/80 text-white flex items-center justify-center"
                   title="移除图片"
                   aria-label="移除图片"
                 >
@@ -1917,7 +1917,7 @@ export const Composer: React.FC<ComposerProps> = ({
             {attachments.map((att, i) => (
               <div
                 key={`att-${i}`}
-                className="h-9 px-2.5 shrink-0 rounded-lg border g-rule-2 g-card flex items-center gap-1.5 text-[11px] font-mono g-ink-1"
+                className="h-9 px-2.5 shrink-0 r-sm border g-rule-2 g-card flex items-center gap-1.5 text-[11px] font-mono g-ink-1"
               >
                 <IconFile className="w-3.5 h-3.5 g-cyan shrink-0" />
                 <span className="max-w-[120px] truncate">{att.name}</span>
@@ -1925,7 +1925,7 @@ export const Composer: React.FC<ComposerProps> = ({
                   type="button"
                   onClick={() => setAttachments((prev) => prev.filter((_, idx) => idx !== i))}
                   aria-label={`移除附件 ${att.name}`}
-                  className="g-ink-3 hover:text-rose-400 min-w-[34px] min-h-[34px] flex items-center justify-center"
+                  className="g-ink-3 hover:text-rose-400"
                 >
                   <IconClose className="w-3 h-3" />
                 </button>
@@ -1938,7 +1938,7 @@ export const Composer: React.FC<ComposerProps> = ({
                 <div
                   key={chip.id}
                   title={chip.text.slice(0, 240)}
-                  className="h-8 px-2.5 shrink-0 rounded-lg border border-[var(--g-cyan-ring)] g-card-2 flex items-center gap-1.5 text-[10.5px] font-mono g-cyan"
+                  className="h-8 px-2.5 shrink-0 r-sm border border-[var(--g-cyan-ring)] g-card-2 flex items-center gap-1.5 text-[10.5px] font-mono g-cyan"
                 >
                   <span>{label}</span>
                   <button
@@ -1948,7 +1948,7 @@ export const Composer: React.FC<ComposerProps> = ({
                       setPastedChips((prev) => prev.filter((c) => c.id !== chip.id));
                       setText((prev) => prev.split(label).join('').trim());
                     }}
-                    className="g-ink-3 hover:text-rose-400 min-w-[34px] min-h-[34px] flex items-center justify-center"
+                    className="g-ink-3 hover:text-rose-400"
                   >
                     <IconClose className="w-3 h-3" />
                   </button>
@@ -1959,7 +1959,7 @@ export const Composer: React.FC<ComposerProps> = ({
             {pendingMcpContexts.map((ctx) => (
               <div
                 key={`${ctx.serverName}:${ctx.uri || ctx.title}`}
-                className="h-8 px-2.5 shrink-0 rounded-lg border g-rule-2 g-card flex items-center gap-1.5 text-[10.5px] font-mono g-cyan"
+                className="h-8 px-2.5 shrink-0 r-sm border g-rule-2 g-card flex items-center gap-1.5 text-[10.5px] font-mono g-cyan"
               >
                 <IconPlugins className="w-3 h-3 shrink-0" />
                 <span className="max-w-[120px] truncate">{ctx.title || `${ctx.serverName} context`}</span>
@@ -1967,7 +1967,7 @@ export const Composer: React.FC<ComposerProps> = ({
                   type="button"
                   aria-label={`移除 MCP 上下文 ${ctx.title || ctx.serverName}`}
                   onClick={() => removeMcpContext(ctx.uri || '')}
-                  className="g-ink-3 hover:text-rose-400 min-w-[34px] min-h-[34px] flex items-center justify-center"
+                  className="g-ink-3 hover:text-rose-400"
                 >
                   <IconClose className="w-3 h-3" />
                 </button>
@@ -2121,7 +2121,7 @@ export const Composer: React.FC<ComposerProps> = ({
               disabled={!canInteract}
               title="引用文件、会话、Agent、MCP 或 Diff (@)"
               aria-label="引用文件或会话"
-              className={`g-ghost min-w-[34px] min-h-[34px] rounded-full flex items-center justify-center shrink-0 ${
+              className={`g-ghost w-7 h-7 rounded-full flex items-center justify-center shrink-0 ${
                 showMentionPopup ? 'g-cyan' : 'g-ink-2'
               } disabled:opacity-40`}
             >
@@ -2139,7 +2139,7 @@ export const Composer: React.FC<ComposerProps> = ({
               disabled={!canInteract}
               title="斜杠指令"
               aria-label="斜杠指令"
-              className={`g-ghost min-w-[34px] min-h-[34px] rounded-full flex items-center justify-center shrink-0 ${
+              className={`g-ghost w-7 h-7 rounded-full flex items-center justify-center shrink-0 ${
                 showSlashPopup ? 'g-cyan' : 'g-ink-2'
               } disabled:opacity-40`}
             >
@@ -2185,7 +2185,7 @@ export const Composer: React.FC<ComposerProps> = ({
                 title="附加图片、拍照或文件 (最大 20 MB)"
                 aria-label="附加图片或文件"
                 aria-expanded={attachMenuOpen}
-                className={`g-ghost min-w-[34px] min-h-[34px] rounded-full flex items-center justify-center relative shrink-0 ${
+                className={`g-ghost w-7 h-7 rounded-full flex items-center justify-center relative shrink-0 ${
                   images.length > 0 || attachments.length > 0 || attachMenuOpen ? 'g-cyan' : 'g-ink-2'
                 } disabled:opacity-40`}
               >
@@ -2204,7 +2204,7 @@ export const Composer: React.FC<ComposerProps> = ({
               onClick={onOpenModelSheet}
               disabled={Boolean(disabled)}
               aria-label="切换模型与思考强度"
-              className="g-ghost min-h-[34px] px-2 rounded-full flex items-center gap-1 text-[11px] g-ink-2 min-w-[72px] max-w-[140px] sm:max-w-[200px] shrink-0 disabled:opacity-50"
+              className="g-ghost h-7 px-1.5 rounded-full flex items-center gap-1 text-[11px] g-ink-2 min-w-[72px] max-w-[140px] sm:max-w-[200px] shrink-0 disabled:opacity-50"
             >
               <IconCpu className="w-[11px] h-[11px] g-cyan shrink-0" />
               <span className="truncate font-medium g-ink-1">
@@ -2228,7 +2228,7 @@ export const Composer: React.FC<ComposerProps> = ({
                   ? { color: 'var(--g-cyan)', borderColor: 'var(--g-cyan-ring)' }
                   : { borderColor: 'var(--g-rule-2)' }
               }
-              className="g-ghost min-h-[34px] px-2 rounded-full border flex items-center gap-1 text-[10px] font-mono font-semibold shrink-0 max-w-[150px] disabled:opacity-50"
+              className="g-ghost h-6 px-1.5 rounded-full border flex items-center gap-1 text-[10px] font-mono font-semibold shrink-0 max-w-[150px] disabled:opacity-50"
             >
               <span className="truncate">{dshStatusLabel}</span>
             </button>
@@ -2259,20 +2259,20 @@ export const Composer: React.FC<ComposerProps> = ({
               disabled={!canInteract || transcribing}
               title="语音输入 (Ctrl+M)"
               aria-label="语音输入"
-              className={`g-ghost min-w-[34px] min-h-[34px] rounded-full flex items-center justify-center shrink-0 ${
+              className={`g-ghost w-7 h-7 rounded-full flex items-center justify-center shrink-0 ${
                 listening ? 'text-rose-400 animate-pulse' : transcribing ? 'g-cyan animate-pulse' : 'g-ink-2'
               } disabled:opacity-40`}
             >
               <IconMic />
             </button>
 
-            {isRunning && (
+            {isRunning && !hasPayload ? (
               <button
                 type="button"
                 onClick={() => void onCancel()}
                 title="中断执行"
                 aria-label="中断执行"
-                className="g-press min-w-[36px] min-h-[36px] rounded-full text-white flex items-center justify-center shrink-0"
+                className="g-press w-8 h-8 rounded-full text-white flex items-center justify-center shrink-0"
                 style={{
                   background: 'var(--g-red)',
                   boxShadow: '0 0 10px rgba(244,63,94,0.4)',
@@ -2280,16 +2280,14 @@ export const Composer: React.FC<ComposerProps> = ({
               >
                 <IconStop />
               </button>
-            )}
-
-            {(!isRunning || hasPayload) && (
+            ) : (
               <button
                 type="button"
                 onClick={() => void handleSubmit()}
                 disabled={!canInteract || sending || !hasPayload}
                 title={canQueueWhileRunning ? '加入发送队列' : '发送'}
                 aria-label="发送"
-                className="g-press min-w-[36px] min-h-[36px] rounded-full flex items-center justify-center shrink-0 transition disabled:opacity-35"
+                className="g-press w-8 h-8 rounded-full flex items-center justify-center shrink-0 transition disabled:opacity-35"
                 style={{
                   background: !canInteract || !hasPayload ? 'var(--g-glass-card-2)' : 'var(--g-cyan)',
                   color: !canInteract || !hasPayload ? 'var(--g-ink-2)' : 'var(--g-cyan-ink)',

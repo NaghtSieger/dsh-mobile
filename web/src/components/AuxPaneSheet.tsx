@@ -1309,7 +1309,7 @@ export const AuxPaneContent: React.FC<AuxPaneProps> = ({ mode, forcedCloseAriaLa
           <form
             onSubmit={handleSaveComment}
             onClick={(e) => e.stopPropagation()}
-            className="g-sheet border g-rule-2 rounded-[14px] p-4 w-full max-w-sm space-y-2.5"
+            className="g-sheet border g-rule-2 r-sm p-4 w-full max-w-sm space-y-2.5"
           >
             <div className="flex items-center justify-between">
               <span className="text-[12.5px] font-semibold g-ink-1 font-mono truncate">
@@ -1339,7 +1339,7 @@ export const AuxPaneContent: React.FC<AuxPaneProps> = ({ mode, forcedCloseAriaLa
               onChange={(e) => setCommentInput(e.target.value)}
               placeholder="输入评审建议或修改要求..."
               autoFocus
-              className="w-full p-2.5 rounded-lg bg-[var(--g-glass-card)] border g-rule-2 text-[12.5px] g-ink-1 outline-none resize-none"
+              className="w-full p-2.5 r-sm bg-[var(--g-glass-card)] border g-rule-2 text-[12.5px] g-ink-1 outline-none resize-none"
             />
             <div className="flex justify-end gap-2">
               <button
@@ -2099,7 +2099,7 @@ const FilesAndSearchTab: React.FC<{
                 value={csvFilter}
                 onChange={(e) => setCsvFilter(e.target.value)}
                 placeholder="筛选 CSV 行..."
-                className="w-full h-8 px-2.5 rounded-lg bg-[var(--g-glass-card)] border g-rule-2 text-[12px] g-ink-1 outline-none"
+                className="w-full h-8 px-2.5 r-sm bg-[var(--g-glass-card)] border g-rule-2 text-[12px] g-ink-1 outline-none"
               />
               <div className="overflow-x-auto border g-rule r-sm">
                 <table className="w-full text-[11px] font-mono border-collapse">
@@ -2508,7 +2508,7 @@ const FilesAndSearchTab: React.FC<{
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
                 placeholder="grep / rg 搜索工作区代码..."
-                className="flex-1 h-8 px-2.5 rounded-lg bg-[var(--g-glass-card)] border g-rule-2 text-[12px] g-ink-1 outline-none"
+                className="flex-1 h-8 px-2.5 r-sm bg-[var(--g-glass-card)] border g-rule-2 text-[12px] g-ink-1 outline-none"
               />
               <button type="submit" disabled={searching} className="g-cta h-8 px-3 text-[11.5px]">
                 {searching ? '搜索中' : '搜索'}
@@ -2581,7 +2581,7 @@ const FilesAndSearchTab: React.FC<{
                   ? '输入文件名模糊搜索整个工作区 (含 .gitignore)...'
                   : '筛选目录或输入 >=2 字符全库找文件...'
               }
-              className="flex-1 h-8 px-2.5 rounded-lg bg-[var(--g-glass-card)] border g-rule-2 text-[12px] g-ink-1 outline-none"
+              className="flex-1 h-8 px-2.5 r-sm bg-[var(--g-glass-card)] border g-rule-2 text-[12px] g-ink-1 outline-none"
             />
           </div>
         )}
@@ -2682,7 +2682,7 @@ const FileCrudModal: React.FC<{
       <form
         onSubmit={(e) => void onSubmit(e)}
         onClick={(e) => e.stopPropagation()}
-        className="g-sheet border g-rule-2 rounded-[14px] p-4 w-full max-w-sm space-y-3"
+        className="g-sheet border g-rule-2 r-sm p-4 w-full max-w-sm space-y-3"
       >
         <div className="text-[13px] font-semibold g-ink-1">{titleMap[dialog.kind]}</div>
         {dialog.kind === 'delete' ? (
@@ -2696,7 +2696,7 @@ const FileCrudModal: React.FC<{
             onChange={(e) => onChange(e.target.value)}
             placeholder={dialog.kind === 'rename' ? '输入新路径...' : '输入相对名称 (如 src/helper.ts)...'}
             autoFocus
-            className="w-full h-9 px-2.5 rounded-lg bg-[var(--g-glass-card)] border g-rule-2 text-[12px] font-mono g-ink-1 outline-none"
+            className="w-full h-9 px-2.5 r-sm bg-[var(--g-glass-card)] border g-rule-2 text-[12px] font-mono g-ink-1 outline-none"
           />
         )}
         <div className="flex justify-end gap-2">
@@ -2705,7 +2705,7 @@ const FileCrudModal: React.FC<{
           </button>
           <button
             type="submit"
-            className={`h-8 px-4 text-[12px] font-medium rounded-lg ${
+            className={`h-8 px-4 text-[12px] font-medium r-sm ${
               dialog.kind === 'delete' ? 'text-white bg-[var(--g-red)]' : 'g-cta'
             }`}
           >
@@ -3440,7 +3440,7 @@ const GitFullTab: React.FC<{
                 value={commitMsg}
                 onChange={(e) => setCommitMsg(e.target.value)}
                 placeholder="输入多行 Commit message (第一行为标题)..."
-                className="w-full p-2 rounded-lg bg-[var(--g-glass-card)] border g-rule-2 text-[12px] font-mono g-ink-1 outline-none resize-y"
+                className="w-full p-2 r-sm bg-[var(--g-glass-card)] border g-rule-2 text-[12px] font-mono g-ink-1 outline-none resize-y"
               />
               <div className="flex items-center justify-between gap-2 flex-wrap">
                 <div className="flex items-center gap-2.5 text-[10.5px] font-mono g-ink-3">
@@ -3557,7 +3557,7 @@ const GitFullTab: React.FC<{
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="g-sheet border g-rule-2 rounded-[14px] p-4 w-full max-w-sm space-y-3"
+            className="g-sheet border g-rule-2 r-sm p-4 w-full max-w-sm space-y-3"
           >
             <div className="text-[13.5px] font-semibold g-ink-1">确认丢弃未提交更改？</div>
             <div className="text-[12px] font-mono g-ink-2 break-all">
@@ -3583,7 +3583,7 @@ const GitFullTab: React.FC<{
                     target.all ? '已丢弃全部未暂存更改' : `已丢弃 ${target.file}`,
                   );
                 }}
-                className="h-8 px-4 rounded-lg text-[12px] font-semibold text-white"
+                className="h-8 px-4 r-sm text-[12px] font-semibold text-white"
                 style={{ background: 'var(--g-red)' }}
               >
                 确认丢弃
@@ -3602,7 +3602,7 @@ const GitFullTab: React.FC<{
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="g-sheet border g-rule-2 rounded-[14px] p-4 w-full max-w-sm space-y-3"
+            className="g-sheet border g-rule-2 r-sm p-4 w-full max-w-sm space-y-3"
           >
             <div className="text-[13.5px] font-semibold g-ink-1">删除 Git 分支</div>
             <div className="text-[12px] font-mono g-ink-2 break-all">
@@ -3626,7 +3626,7 @@ const GitFullTab: React.FC<{
                     await loadAll();
                   }, `已删除分支 ${br}`);
                 }}
-                className="h-8 px-4 rounded-lg text-[12px] font-semibold text-white"
+                className="h-8 px-4 r-sm text-[12px] font-semibold text-white"
                 style={{ background: 'var(--g-red)' }}
               >
                 删除分支
@@ -5512,7 +5512,7 @@ const WebPreviewTab: React.FC<{
               value={urlInput}
               onChange={(e) => setUrlInput(e.target.value)}
               placeholder="http://localhost:5173 或 https://..."
-              className="flex-1 min-w-[150px] h-8 px-2.5 rounded-lg bg-[var(--g-glass-card)] border g-rule-2 text-[12px] font-mono g-ink-1 outline-none"
+              className="flex-1 min-w-[150px] h-8 px-2.5 r-sm bg-[var(--g-glass-card)] border g-rule-2 text-[12px] font-mono g-ink-1 outline-none"
             />
             <button type="submit" className="g-cta h-8 px-3 text-[11.5px] shrink-0">
               打开

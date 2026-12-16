@@ -413,7 +413,7 @@ export const SideQuestionPanel: React.FC<SideQuestionPanelProps> = ({
             value={question}
             onChange={(e) => setQuestion(e.target.value)}
             placeholder="输入旁白追问 (按 Esc 中止运行中追问)..."
-            className="flex-1 h-9 px-3 rounded-lg bg-[var(--g-glass-card)] border g-rule-2 text-[13px] g-ink-1 outline-none focus:border-[var(--g-cyan-ring)]"
+            className="flex-1 h-9 px-3 r-sm bg-[var(--g-glass-card)] border g-rule-2 text-[13px] g-ink-1 outline-none focus:border-[var(--g-cyan-ring)]"
           />
           <button
             type="submit"

@@ -889,7 +889,7 @@ export const PluginCardEmbed: React.FC<{
       className="my-2 r-sm border border-[var(--g-cyan-ring)] g-card p-3 flex items-start justify-between gap-3"
     >
       <div className="flex items-start gap-2.5 min-w-0 flex-1">
-        <div className="w-8 h-8 rounded-lg g-card-2 border g-rule flex items-center justify-center g-cyan shrink-0">
+        <div className="w-8 h-8 r-sm g-card-2 border g-rule flex items-center justify-center g-cyan shrink-0">
           {entry?.kind === 'skill' ? <IconFile className="w-4 h-4" /> : <IconPlugins className="w-4 h-4" />}
         </div>
         <div className="min-w-0 flex-1 space-y-0.5">

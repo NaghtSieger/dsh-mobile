@@ -28,19 +28,11 @@
               localStorage.removeItem('agy_mobile_prefs_v1');
             } catch (_) {}
           }
-          var isLightSys = window.matchMedia && window.matchMedia('(prefers-color-scheme: light)').matches;
-          if (prefs.lightColorScheme === 'agy-light') prefs.lightColorScheme = 'dsh-light';
-          if (prefs.darkColorScheme === 'agy-dark') prefs.darkColorScheme = 'dsh-dark';
-          if (prefs.theme === 'agy-dark') prefs.theme = 'dsh-dark';
-          if (prefs.theme === 'agy-light') prefs.theme = 'dsh-light';
-          var theme =
-            prefs.theme ||
-            (isLightSys
-              ? prefs.lightColorScheme || 'archive'
-              : prefs.darkColorScheme || 'terminal');
+          var theme = prefs.theme || 'terminal';
           if (theme === 'agy-dark') theme = 'dsh-dark';
           if (theme === 'agy-light') theme = 'dsh-light';
           if (theme === 'system') {
+            var isLightSys = window.matchMedia && window.matchMedia('(prefers-color-scheme: light)').matches;
             var lc = prefs.lightColorScheme === 'agy-light' ? 'dsh-light' : (prefs.lightColorScheme || 'archive');
             var dc = prefs.darkColorScheme === 'agy-dark' ? 'dsh-dark' : (prefs.darkColorScheme || 'terminal');
             theme = isLightSys ? lc : dc;
@@ -63,7 +55,7 @@
           // Apply body background/ink synchronously (before body paints) to avoid a dark flash on light themes.
           var paint = document.createElement('style');
           paint.textContent =
-            'html,body{background-color:' +
+            'html,html[data-theme] body{background-color:' +
             p.canvas +
             ';color:' +
             p.ink +
@@ -79,7 +71,7 @@
       })();
     </script>
   </head>
-  <body class="m-0 p-0 antialiased">
+  <body class="m-0 p-0 bg-[#07090d] text-[#f4f7fb] antialiased">
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>

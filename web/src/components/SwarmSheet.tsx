@@ -38,9 +38,9 @@ const SUBAGENT_STATUS_META: Record<string, { label: string; color: string; bg: s
   stopped: { label: '已停止', color: 'var(--g-ochre)', bg: 'var(--g-ochre-soft)' },
   killed: { label: '已终止', color: 'var(--g-ink-3)', bg: 'var(--g-glass-card-2)' },
   completed: { label: '已完成', color: 'var(--g-green)', bg: 'var(--g-green-soft)' },
-  failed: { label: '失败', color: 'var(--g-red)', bg: 'rgba(244,63,94,0.14)' },
-  error: { label: '异常', color: 'var(--g-red)', bg: 'rgba(244,63,94,0.14)' },
-  corrupt: { label: '异常', color: 'var(--g-red)', bg: 'rgba(244,63,94,0.14)' },
+  failed: { label: '失败', color: 'var(--g-red)', bg: 'var(--g-red-soft)' },
+  error: { label: '异常', color: 'var(--g-red)', bg: 'var(--g-red-soft)' },
+  corrupt: { label: '异常', color: 'var(--g-red)', bg: 'var(--g-red-soft)' },
   unavailable: { label: '不可用', color: 'var(--g-ink-3)', bg: 'var(--g-glass-card-2)' },
 };
 
@@ -353,7 +353,7 @@ export function SwarmSheet({
         </div>
 
         {/* Tab Bar: Overview (when swarm data exists) | Roster | Board / Reel (only when non-empty) */}
-        <div className="px-3 h-10 border-b g-rule flex items-center gap-1.5 sm:gap-2 overflow-x-auto no-scrollbar shrink-0">
+        <div className="px-3 border-b g-rule flex items-center gap-1.5 sm:gap-2 overflow-x-auto no-scrollbar shrink-0">
           {availableTabs.map((t) => {
             const on = tab === t.id;
             return (
@@ -361,7 +361,7 @@ export function SwarmSheet({
                 key={t.id}
                 type="button"
                 onClick={() => setTab(t.id)}
-                className={`relative h-full px-2 text-[12px] font-medium whitespace-nowrap transition shrink-0 ${
+                className={`relative h-8 px-2.5 whitespace-nowrap shrink-0 text-[12px] font-medium transition ${
                   on ? 'g-cyan' : 'g-ink-3 hover:g-ink-1'
                 }`}
               >
@@ -841,7 +841,7 @@ export function SwarmSheet({
                   aria-label="按成员筛选黑板"
                   value={memberFilter}
                   onChange={(e) => setMemberFilter(e.target.value)}
-                  className="h-8 px-2 rounded-lg bg-[var(--g-glass-card)] border g-rule text-[11.5px] font-mono g-ink-1 outline-none"
+                  className="h-8 px-2 r-sm bg-[var(--g-glass-card)] border g-rule text-[11.5px] font-mono g-ink-1 outline-none"
                 >
                   <option value="all">全部成员</option>
                   {(swarm.members || []).map((m) => (
@@ -855,7 +855,7 @@ export function SwarmSheet({
                   value={boardSearch}
                   onChange={(e) => setBoardSearch(e.target.value)}
                   placeholder="搜索 #seq 或消息内容..."
-                  className="flex-1 h-8 px-2.5 rounded-lg bg-[var(--g-glass-card)] border g-rule text-[12px] g-ink-1 outline-none focus:border-[var(--g-cyan-ring)]"
+                  className="flex-1 h-8 px-2.5 r-sm bg-[var(--g-glass-card)] border g-rule text-[12px] g-ink-1 outline-none focus:border-[var(--g-cyan-ring)]"
                 />
               </div>
 
@@ -933,7 +933,7 @@ export function SwarmSheet({
                         <button
                           type="button"
                           onClick={() => setLightboxFrame(frame)}
-                          className="p-0 border-0 bg-black/30 cursor-pointer block"
+                          className="p-0 border-0 bg-[var(--g-glass-card-2)] cursor-pointer block"
                         >
                           <img
                             src={imgSrc}
@@ -978,7 +978,7 @@ export function SwarmSheet({
               value={relayInput}
               onChange={(e) => setRelayInput(e.target.value)}
               placeholder="向主会话发送协作指令或反馈..."
-              className="flex-1 h-9 px-3 rounded-lg bg-[var(--g-glass-card)] border g-rule-2 text-[13px] g-ink-1 outline-none focus:border-[var(--g-cyan-ring)]"
+              className="flex-1 h-9 px-3 r-sm bg-[var(--g-glass-card)] border g-rule-2 text-[13px] g-ink-1 outline-none focus:border-[var(--g-cyan-ring)]"
             />
             <button
               type="submit"
@@ -995,14 +995,14 @@ export function SwarmSheet({
       {lightboxFrame && (
         <div
           onClick={() => setLightboxFrame(null)}
-          className="fixed inset-0 z-50 bg-black/90 flex flex-col items-center justify-center p-4 gap-2"
+          className="fixed inset-0 z-50 g-sheet flex flex-col items-center justify-center p-4 gap-2"
         >
           <img
             src={buildMediaUrl(conn.serverUrl, conn.token, hostId, lightboxFrame.path)}
             alt={lightboxFrame.caption || 'reel'}
             className="max-w-full max-h-[80dvh] object-contain r-sm border g-rule-2"
           />
-          {lightboxFrame.caption && <div className="text-[12.5px] text-white/90">{lightboxFrame.caption}</div>}
+          {lightboxFrame.caption && <div className="text-[12.5px] g-ink-1">{lightboxFrame.caption}</div>}
         </div>
       )}
     </>

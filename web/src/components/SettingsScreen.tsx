@@ -80,6 +80,16 @@ const THEME_LABELS: Record<ThemeMode, string> = {
   system: '自适应 (Adaptive)',
 };
 
+const THEME_BUTTON_LABELS: Record<ThemeMode, string> = {
+  terminal: '终端暗',
+  archive: '档案亮',
+  'dsh-dark': 'DSH 暗',
+  'dsh-light': 'DSH 亮',
+  system: '跟随系统',
+};
+
+const INLINE_SELECT = 'h-7 px-2 r-xs g-card text-[11.5px] font-mono g-ink-1 max-w-[54%] min-w-0 shrink-0 truncate';
+
 type SettingsCategoryId =
   | 'general'
   | 'appearance'
@@ -231,6 +241,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({ onPreviewSplash 
   // DSH Host settings namespaces & LLM Providers live sync state
   const [dshNamespaces, setDshNamespaces] = useState<DshSettingsNamespaceView[]>([]);
   const [dshProviders, setDshProviders] = useState<LlmProviderInfo[]>([]);
+  const [showUnconfigured, setShowUnconfigured] = useState(false);
   const [credSlots, setCredSlots] = useState<CredentialSlotInfo[]>([]);
   const [credError, setCredError] = useState('');
   const [credBusyRef, setCredBusyRef] = useState<string | null>(null);
@@ -435,14 +446,25 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({ onPreviewSplash 
       ),
     [dshProviders, credSlots],
   );
+  const hostKeywords = '05 dsh 宿主配置 settings namespace provider 提供商 credentials llm api key';
+  const providerSearch = hasSearch && !matchesSearch(hostKeywords);
+  const matchingProviders = providerSearch
+    ? dshProviders.filter((prov) => matchesSearch(`${hostKeywords} ${prov.id} ${prov.name} ${prov.kind ?? ''}`))
+    : dshProviders;
+  const primaryProviders = matchingProviders.filter((prov) => prov.configured || prov.routable);
+  const hiddenProviders = matchingProviders.filter((prov) => !prov.configured && !prov.routable);
+  const visibleProviders = providerSearch || showUnconfigured
+    ? [...primaryProviders, ...hiddenProviders]
+    : primaryProviders;
+  const showHostSettings = showSection('desktop', hostKeywords) || (providerSearch && matchingProviders.length > 0);
   const anySearchMatch =
     !hasSearch ||
+    showHostSettings ||
     [
       '01 通用 general queue send_immediately enter shortcut vim editor auto-compact compact threshold splash browser links preview external',
       '02 外观 appearance theme dsh-dark dsh-light adaptive system terminal archive endlink verbosity showthinking font width',
       '03 模型 models effort low medium high xhigh max preset agent permission mode',
       '04 权限与沙箱 permissions sandbox execution always-proceed request-review strict internet artifact grants allow ask deny allowlist denylist browser domain telemetry turbo',
-      '05 dsh 宿主配置 settings namespace provider credentials llm api key',
       '扩展与自动化 customizations plugins mcp skills rules agents hooks workflows',
       '06 通知 提示音 语音 notifications push sound chime dictation ask_question error',
       '07 账号 主机 诊断 额度 account quota usage balance login changelog update clean compact dry-run undo diagnostics token connection ws',
@@ -803,13 +825,13 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({ onPreviewSplash 
   return (
     <div className="flex flex-col h-full w-full relative z-10 overflow-hidden anim-in">
       {/* Top Frosted Chrome */}
-      <div className="g-chrome-top prts-halftone border-b g-rule shrink-0 z-10 safe-top safe-x">
-        <div className="px-2.5 h-[46px] flex items-center gap-1.5 relative z-10">
+      <header className="g-chrome-top border-b g-rule shrink-0 z-20 safe-top safe-x">
+        <div className="px-3 h-11 flex items-center gap-1.5 relative z-10">
           <button
             type="button"
             onClick={handleBack}
             aria-label={!isDesktop && activeCategory && !hasSearch ? '返回设置目录' : '返回上一页'}
-            className="g-ghost w-9 h-9 flex items-center justify-center shrink-0"
+            className="g-ghost w-7 h-7 r-sm flex items-center justify-center shrink-0"
           >
             <IconBack />
           </button>
@@ -824,11 +846,12 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({ onPreviewSplash 
               value={settingsHostId}
               onChange={(e) => {
                 setSettingsHostId(e.target.value);
+                setShowUnconfigured(false);
                 setProjectScopeWorkspace('');
                 setNsEditing(null);
                 setNsError('');
               }}
-              className="h-7 px-2 r-xs bg-[var(--g-glass-card)] border g-rule text-[11px] font-mono g-ink-1 max-w-[120px] overflow-hidden whitespace-nowrap truncate no-ios-zoom"
+              className="h-7 px-2 r-xs bg-[var(--g-glass-card)] border g-rule text-[11px] font-mono g-ink-1 max-w-[120px] overflow-hidden whitespace-nowrap truncate"
             >
               {hosts.map((h) => (
                 <option key={h.id} value={h.id}>
@@ -837,12 +860,12 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({ onPreviewSplash 
               ))}
             </select>
           )}
-          <span className="prts-inv mr-1 shrink-0">{nativeApp ? 'NATIVE' : 'PWA'}</span>
+          <span className="prts-inv h-6 inline-flex items-center justify-center shrink-0">{nativeApp ? 'NATIVE' : 'PWA'}</span>
           <button
             type="button"
             onClick={() => setChangelogOpen(true)}
             title="点击查看版本更新日志"
-            className="text-[11px] font-mono tabular-nums g-cyan hover:underline pr-1 shrink-0"
+            className="text-[11px] font-mono tabular-nums g-cyan hover:underline h-6 inline-flex items-center justify-center shrink-0"
           >
             {displayVersion}
           </button>
@@ -850,7 +873,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({ onPreviewSplash 
 
         {/* Sticky Settings Search Bar + Global/Project Override Scope Picker (ECO-SET-02) */}
         <div className="px-3 pb-2 flex items-center gap-1.5 relative z-10">
-          <div className="flex-1 h-8 px-2.5 r-sm bg-[var(--g-glass-card)] border g-rule-2 flex items-center gap-1.5">
+          <div className="flex-1 min-w-0 h-8 px-2.5 r-sm bg-[var(--g-glass-card)] border g-rule-2 flex items-center gap-1.5">
             <IconSearch className="w-3.5 h-3.5 g-ink-3 shrink-0" />
             <input
               ref={searchInputRef}
@@ -859,7 +882,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({ onPreviewSplash 
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               placeholder="搜索设置、策略、快捷键或选项 (如 sandbox / adaptive / vim)..."
-              className="flex-1 bg-transparent border-0 text-[12px] g-ink-1 outline-none"
+              className="flex-1 min-w-0 h-full bg-transparent border-0 text-[12px] g-ink-1 outline-none"
             />
             {searchQuery && (
               <button type="button" onClick={() => setSearchQuery('')} className="g-ink-3">
@@ -872,7 +895,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({ onPreviewSplash 
               aria-label="配置作用域 (全局或项目覆盖)"
               value={projectScopeWorkspace}
               onChange={(e) => setProjectScopeWorkspace(e.target.value)}
-              className="h-8 px-2 r-sm bg-[var(--g-glass-card)] border g-rule text-[10.5px] font-mono g-ink-1 max-w-[130px] no-ios-zoom"
+              className="h-8 px-2 r-sm bg-[var(--g-glass-card)] border g-rule text-[11px] font-mono g-ink-1 max-w-[130px] truncate"
             >
               <option value="">全局 Global</option>
               {hostWorkspaces.map((ws) => (
@@ -884,7 +907,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({ onPreviewSplash 
           )}
         </div>
         <div className="prts-stripe-band" />
-      </div>
+      </header>
 
       <div className="flex-1 min-h-0 flex overflow-hidden">
         {/* Desktop (>=1024px) Left PRTS Category Rail */}
@@ -1057,7 +1080,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({ onPreviewSplash 
                       queuedMessageDeliveryStrategy: e.target.value as 'queue' | 'send_immediately',
                     })
                   }
-                  className="max-w-[175px] px-2 py-1 r-sm g-card text-[12px] font-mono g-ink-1 outline-none"
+                  className={INLINE_SELECT}
                 >
                   <option value="queue">排队等待空闲 (Queue)</option>
                   <option value="send_immediately">立即打断发送</option>
@@ -1074,7 +1097,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({ onPreviewSplash 
                       sendMessageShortcut: e.target.value as 'enter' | 'modEnter',
                     })
                   }
-                  className="max-w-[175px] px-2 py-1 r-sm g-card text-[12px] font-mono g-ink-1 outline-none"
+                  className={INLINE_SELECT}
                 >
                   <option value="enter">Enter 发送</option>
                   <option value="modEnter">⌘/Ctrl + Enter 发送</option>
@@ -1145,7 +1168,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({ onPreviewSplash 
                     aria-label="默认新建主机"
                     value={settings.defaultHostId || ''}
                     onChange={(e) => void updateSettings({ defaultHostId: e.target.value || undefined })}
-                    className="max-w-[170px] px-2 py-1 r-sm g-card text-[12px] font-mono g-ink-1 outline-none"
+                    className={INLINE_SELECT}
                   >
                     <option value="">自动选择在线主机</option>
                     {hosts.map((h) => (
@@ -1188,7 +1211,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({ onPreviewSplash 
                   onChange={(e) =>
                     void updateSettings({ defaultLinkOpenTarget: e.target.value as 'preview' | 'external' })
                   }
-                  className="px-2 py-1 r-sm g-card text-[12px] font-mono g-ink-1 outline-none"
+                  className={INLINE_SELECT}
                 >
                   <option value="preview">应用内 Preview 面板</option>
                   <option value="external">外部系统浏览器</option>
@@ -1213,19 +1236,20 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({ onPreviewSplash 
                     {THEME_LABELS[prefs.theme ?? settings.theme ?? 'terminal']}
                   </span>
                 </div>
-                <div className="grid grid-cols-5 gap-1 text-[10px] font-mono">
+                <div className="grid grid-cols-5 gap-1 font-mono">
                   {(['terminal', 'archive', 'dsh-dark', 'dsh-light', 'system'] as ThemeMode[]).map((mode) => (
                     <button
                       key={mode}
                       type="button"
                       onClick={() => handleSelectTheme(mode)}
-                      className={`py-1.5 px-0.5 rounded border text-center transition leading-tight ${
+                      title={THEME_LABELS[mode]}
+                      className={`whitespace-nowrap h-8 px-1 text-[11px] r-xs border text-center transition leading-tight ${
                         (prefs.theme ?? settings.theme ?? 'terminal') === mode
                           ? 'border-[var(--g-cyan-ring)] bg-[var(--g-cyan-soft)] g-cyan font-semibold'
                           : 'border-[var(--g-rule)] g-card-2 g-ink-2'
                       }`}
                     >
-                      {THEME_LABELS[mode]}
+                      {THEME_BUTTON_LABELS[mode]}
                     </button>
                   ))}
                 </div>
@@ -1242,7 +1266,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({ onPreviewSplash 
                           updatePrefs({ darkColorScheme });
                           void updateSettings({ darkColorScheme });
                         }}
-                        className="w-full h-7 px-2 rounded g-card-2 border g-rule g-ink-1"
+                        className="w-full h-7 px-2 r-xs g-card text-[11.5px] font-mono g-ink-1 min-w-0"
                       >
                         <option value="dsh-dark">{THEME_LABELS['dsh-dark']}</option>
                         <option value="terminal">{THEME_LABELS.terminal}</option>
@@ -1258,7 +1282,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({ onPreviewSplash 
                           updatePrefs({ lightColorScheme });
                           void updateSettings({ lightColorScheme });
                         }}
-                        className="w-full h-7 px-2 rounded g-card-2 border g-rule g-ink-1"
+                        className="w-full h-7 px-2 r-xs g-card text-[11.5px] font-mono g-ink-1 min-w-0"
                       >
                         <option value="dsh-light">{THEME_LABELS['dsh-light']}</option>
                         <option value="archive">{THEME_LABELS.archive}</option>
@@ -1283,7 +1307,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({ onPreviewSplash 
                       verboseConversationSteps: verbosity === 'high',
                     });
                   }}
-                  className="px-2 py-1 r-sm g-card text-[12px] font-mono g-ink-1 outline-none"
+                  className={INLINE_SELECT}
                 >
                   <option value="low">Low (精简折叠)</option>
                   <option value="medium">Medium (标准聚合)</option>
@@ -1368,7 +1392,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({ onPreviewSplash 
                       conversationWidth: e.target.value as 'narrow' | 'default' | 'wide' | 'fill',
                     })
                   }
-                  className="px-2 py-1 r-sm g-card text-[12px] font-mono g-ink-1 outline-none"
+                  className={INLINE_SELECT}
                 >
                   <option value="narrow">Narrow</option>
                   <option value="default">Default</option>
@@ -1387,7 +1411,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({ onPreviewSplash 
                       artifactWidth: e.target.value as 'default' | 'wide' | 'fill',
                     })
                   }
-                  className="px-2 py-1 r-sm g-card text-[12px] font-mono g-ink-1 outline-none"
+                  className={INLINE_SELECT}
                 >
                   <option value="default">Default</option>
                   <option value="wide">Wide</option>
@@ -1401,7 +1425,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({ onPreviewSplash 
                   aria-label="正文字号"
                   value={settings.fontSize || 'md'}
                   onChange={(e) => void updateSettings({ fontSize: e.target.value as 'sm' | 'md' | 'lg' })}
-                  className="px-2 py-1 r-sm g-card text-[12px] font-mono g-ink-1 outline-none"
+                  className={INLINE_SELECT}
                 >
                   <option value="sm">紧凑 (SM)</option>
                   <option value="md">标准 (MD)</option>
@@ -1447,7 +1471,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({ onPreviewSplash 
                       const val = e.target.value || undefined;
                       void syncHostAndMobilePolicy({ defaultModel: val });
                     }}
-                    className="max-w-[185px] px-2 py-1 r-sm g-card text-[12px] font-mono g-ink-1 outline-none"
+                    className={INLINE_SELECT}
                   >
                     <option value="">服务端默认</option>
                     {hostModels.map((m) => (
@@ -1468,7 +1492,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({ onPreviewSplash 
                     const val = e.target.value;
                     void syncHostAndMobilePolicy({ defaultThoughtLevel: val });
                   }}
-                  className="max-w-[185px] px-2 py-1 r-sm g-card text-[12px] font-mono g-ink-1 outline-none"
+                  className={INLINE_SELECT}
                 >
                   {EFFORT_OPTIONS.map((opt) => (
                     <option key={opt.value} value={opt.value}>
@@ -1484,7 +1508,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({ onPreviewSplash 
                   aria-label="默认执行模式"
                   value={settings.defaultMode || 'default'}
                   onChange={(e) => void updateSettings({ defaultMode: e.target.value })}
-                  className="max-w-[185px] px-2 py-1 r-sm g-card text-[12px] font-mono g-ink-1 outline-none"
+                  className={INLINE_SELECT}
                 >
                   <option value="default">Default (按策略确认)</option>
                   <option value="accept-edits">Accept edits (自动编辑)</option>
@@ -1602,7 +1626,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({ onPreviewSplash 
                     const val = e.target.value as NonNullable<typeof settings.cascadeAutoExecutionPolicy>;
                     void syncHostAndMobilePolicy({ cascadeAutoExecutionPolicy: val });
                   }}
-                  className="max-w-[180px] px-2 py-1 r-sm g-card text-[11.5px] font-mono g-ink-1 outline-none"
+                  className={INLINE_SELECT}
                 >
                   <option value="request-review">Request Review (默认审查)</option>
                   <option value="proceed-in-sandbox">Proceed in Sandbox (沙箱内自动)</option>
@@ -1624,7 +1648,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({ onPreviewSplash 
                     const val = e.target.value as 'ask' | 'allow' | 'deny';
                     void syncHostAndMobilePolicy({ nonWorkspaceFileAccessPolicy: val });
                   }}
-                  className="px-2 py-1 r-sm g-card text-[12px] font-mono g-ink-1 outline-none"
+                  className={INLINE_SELECT}
                 >
                   <option value="ask">Ask (询问)</option>
                   <option value="allow">Allow (允许)</option>
@@ -1641,7 +1665,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({ onPreviewSplash 
                     const val = e.target.value as 'allow' | 'ask' | 'deny';
                     void syncHostAndMobilePolicy({ internetAccessPolicy: val });
                   }}
-                  className="px-2 py-1 r-sm g-card text-[12px] font-mono g-ink-1 outline-none"
+                  className={INLINE_SELECT}
                 >
                   <option value="allow">Allow (允许)</option>
                   <option value="ask">Ask (询问)</option>
@@ -1658,7 +1682,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({ onPreviewSplash 
                     const val = e.target.value as 'manual' | 'auto';
                     void syncHostAndMobilePolicy({ artifactReviewPolicy: val });
                   }}
-                  className="px-2 py-1 r-sm g-card text-[12px] font-mono g-ink-1 outline-none"
+                  className={INLINE_SELECT}
                 >
                   <option value="manual">Manual (需点击 Proceed 确认)</option>
                   <option value="auto">Auto (自动继续执行)</option>
@@ -1746,21 +1770,21 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({ onPreviewSplash 
                   value={allowlistDraft}
                   onChange={(e) => setAllowlistDraft(e.target.value)}
                   placeholder="命令白名单 Allowlist (逗号分隔，如 git status, npm test)"
-                  className="w-full h-7 px-2 rounded bg-[var(--g-glass-card-2)] border g-rule text-[11px] font-mono g-ink-1"
+                  className="w-full h-7 px-2 r-xs g-card text-[11.5px] font-mono g-ink-1"
                 />
                 <input
                   type="text"
                   value={denylistDraft}
                   onChange={(e) => setDenylistDraft(e.target.value)}
                   placeholder="命令黑名单 Denylist (逗号分隔，如 rm -rf, git push --force)"
-                  className="w-full h-7 px-2 rounded bg-[var(--g-glass-card-2)] border g-rule text-[11px] font-mono g-ink-1"
+                  className="w-full h-7 px-2 r-xs g-card text-[11.5px] font-mono g-ink-1"
                 />
                 <input
                   type="text"
                   value={domainAllowlistDraft}
                   onChange={(e) => setDomainAllowlistDraft(e.target.value)}
                   placeholder="浏览器域名白名单 (如 localhost, *.github.com)"
-                  className="w-full h-7 px-2 rounded bg-[var(--g-glass-card-2)] border g-rule text-[11px] font-mono g-ink-1"
+                  className="w-full h-7 px-2 r-xs g-card text-[11.5px] font-mono g-ink-1"
                 />
               </div>
 
@@ -1810,7 +1834,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({ onPreviewSplash 
                   <select
                     value={grantEffect}
                     onChange={(e) => setGrantEffect(e.target.value as 'allow' | 'ask' | 'deny')}
-                    className="h-7 px-1.5 rounded bg-[var(--g-glass-card-2)] border g-rule text-[11px] font-mono g-ink-1"
+                    className={INLINE_SELECT}
                   >
                     <option value="allow">allow</option>
                     <option value="ask">ask</option>
@@ -1819,7 +1843,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({ onPreviewSplash 
                   <select
                     value={grantTool}
                     onChange={(e) => setGrantTool(e.target.value)}
-                    className="h-7 px-1.5 rounded bg-[var(--g-glass-card-2)] border g-rule text-[11px] font-mono g-ink-1"
+                    className={INLINE_SELECT}
                   >
                     <option value="command">command</option>
                     <option value="read_file">read_file</option>
@@ -1832,7 +1856,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({ onPreviewSplash 
                     value={grantPattern}
                     onChange={(e) => setGrantPattern(e.target.value)}
                     placeholder="匹配规则 (如 npm run * 或 src/**)"
-                    className="flex-1 min-w-[120px] h-7 px-2 rounded bg-[var(--g-glass-card-2)] border g-rule text-[11px] font-mono g-ink-1"
+                    className="flex-1 min-w-[120px] h-7 px-2 r-xs g-card text-[11.5px] font-mono g-ink-1"
                   />
                   <button
                     type="submit"
@@ -1861,7 +1885,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({ onPreviewSplash 
                   value={shellScriptDraft}
                   onChange={(e) => setShellScriptDraft(e.target.value)}
                   placeholder="例如：source ~/.zshrc"
-                  className="w-full p-2 rounded bg-[var(--g-glass-card-2)] border g-rule text-[11.5px] font-mono g-ink-1 outline-none resize-none"
+                  className="w-full p-2 r-xs bg-[var(--g-glass-card-2)] border g-rule text-[11.5px] font-mono g-ink-1 outline-none resize-none"
                 />
               </div>
             </div>
@@ -1869,7 +1893,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({ onPreviewSplash 
         )}
 
         {/* 05 DSH Host Settings Namespaces, LLM Providers & Credentials */}
-        {showSection('desktop', '05 dsh 宿主配置 settings namespace provider credentials llm api key') && (
+        {showHostSettings && (
           <section className="space-y-2">
             <div className="px-0.5 text-[11.5px] font-medium g-ink-3 flex items-center gap-1.5">
               <span className="font-mono g-ink-4">05</span>
@@ -1881,13 +1905,13 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({ onPreviewSplash 
               <div className="px-3 py-2.5 space-y-1.5">
                 <div className="text-[12px] font-medium g-ink-1 flex items-center gap-1.5">
                   <IconShield className="g-cyan" />
-                  <span>已配置 LLM 提供商 ({dshProviders.length})</span>
+                  <span>LLM 提供商 ({visibleProviders.length}/{dshProviders.length})</span>
                 </div>
                 {dshProviders.length === 0 ? (
                   <div className="text-[11px] font-mono g-ink-4">宿主未返回独立 Provider 列表（或尚未连接 DSH）</div>
                 ) : (
                   <div className="space-y-1">
-                    {dshProviders.map((prov) => {
+                    {visibleProviders.map((prov) => {
                       const refs = prov.credentialRefs || [];
                       return (
                         <div
@@ -1928,6 +1952,16 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({ onPreviewSplash 
                         </div>
                       );
                     })}
+                    {!providerSearch && hiddenProviders.length > 0 && (
+                      <button
+                        type="button"
+                        aria-expanded={showUnconfigured}
+                        onClick={() => setShowUnconfigured((open) => !open)}
+                        className="g-ghost w-full h-8 r-xs border g-rule text-[11.5px] g-cyan"
+                      >
+                        {showUnconfigured ? '收起未配置提供商' : `展开其余 ${hiddenProviders.length} 个未配置提供商`}
+                      </button>
+                    )}
                   </div>
                 )}
               </div>
@@ -2089,7 +2123,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({ onPreviewSplash 
                       value={credRefDraft}
                       onChange={(e) => setCredRefDraft(e.target.value)}
                       placeholder="凭据 Ref (如 provider.openai.apiKey)"
-                      className="flex-1 min-w-[140px] h-7 px-2 rounded bg-[var(--g-glass-card-2)] border g-rule text-[11px] font-mono g-ink-1"
+                      className="flex-1 min-w-[140px] h-7 px-2 r-xs g-card text-[11.5px] font-mono g-ink-1"
                     />
                     <input
                       type="password"
@@ -2097,7 +2131,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({ onPreviewSplash 
                       value={credValDraft}
                       onChange={(e) => setCredValDraft(e.target.value)}
                       placeholder="Secret Value"
-                      className="flex-1 min-w-[120px] h-7 px-2 rounded bg-[var(--g-glass-card-2)] border g-rule text-[11px] font-mono g-ink-1"
+                      className="flex-1 min-w-[120px] h-7 px-2 r-xs g-card text-[11.5px] font-mono g-ink-1"
                     />
                     <button
                       type="submit"
@@ -2304,7 +2338,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({ onPreviewSplash 
                       dictationLang: e.target.value as 'auto' | 'zh-CN' | 'en-US' | 'ja-JP',
                     })
                   }
-                  className="px-2 py-1 r-sm g-card text-[12px] font-mono g-ink-1 outline-none"
+                  className={INLINE_SELECT}
                 >
                   <option value="auto">自动检测</option>
                   <option value="zh-CN">中文 (zh-CN)</option>
@@ -2641,7 +2675,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({ onPreviewSplash 
                       min={1}
                       value={maintKeepRecent}
                       onChange={(e) => setMaintKeepRecent(e.target.value)}
-                      className="w-full h-7 px-2 rounded bg-[var(--g-glass-card-2)] border g-rule g-ink-1"
+                      className="w-full h-7 px-2 r-xs g-card text-[11.5px] font-mono g-ink-1"
                     />
                   </div>
                   <div className="flex items-center gap-1">
@@ -2651,7 +2685,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({ onPreviewSplash 
                       value={maintOlderThan}
                       onChange={(e) => setMaintOlderThan(e.target.value)}
                       placeholder="30d"
-                      className="w-full h-7 px-2 rounded bg-[var(--g-glass-card-2)] border g-rule g-ink-1"
+                      className="w-full h-7 px-2 r-xs g-card text-[11.5px] font-mono g-ink-1"
                     />
                   </div>
                 </div>
@@ -2810,7 +2844,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({ onPreviewSplash 
           onClick={() => setDiagOpen(false)}
         >
           <div
-            className="g-sheet border g-rule-2 rounded-[14px] p-4 w-full max-w-md space-y-3 max-h-[75dvh] flex flex-col"
+            className="g-sheet border g-rule-2 r-sm p-4 w-full max-w-md space-y-3 max-h-[75dvh] flex flex-col"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-center justify-between">
@@ -2839,7 +2873,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({ onPreviewSplash 
           onClick={() => setChangelogOpen(false)}
         >
           <div
-            className="g-sheet border g-rule-2 rounded-[14px] p-4 w-full max-w-lg space-y-3 max-h-[80dvh] flex flex-col"
+            className="g-sheet border g-rule-2 r-sm p-4 w-full max-w-lg space-y-3 max-h-[80dvh] flex flex-col"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-center justify-between">

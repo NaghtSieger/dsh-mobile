@@ -522,7 +522,7 @@ export const HomeScreen: React.FC = () => {
                 title="上移 (支持拖拽排序)"
                 aria-label={`上移 ${s.title}`}
                 onClick={(e) => handleMoveCustom(e, s.id, 'up')}
-                className="g-ghost min-w-[34px] min-h-[34px] rounded flex items-center justify-center text-[11px] font-mono g-ink-3"
+                className="g-ghost w-6 h-7 rounded flex items-center justify-center text-[11px] font-mono g-ink-3"
               >
                 ↑
               </button>
@@ -531,7 +531,7 @@ export const HomeScreen: React.FC = () => {
                 title="下移 (支持拖拽排序)"
                 aria-label={`下移 ${s.title}`}
                 onClick={(e) => handleMoveCustom(e, s.id, 'down')}
-                className="g-ghost min-w-[34px] min-h-[34px] rounded flex items-center justify-center text-[11px] font-mono g-ink-3"
+                className="g-ghost w-6 h-7 rounded flex items-center justify-center text-[11px] font-mono g-ink-3"
               >
                 ↓
               </button>
@@ -545,7 +545,7 @@ export const HomeScreen: React.FC = () => {
               e.stopPropagation();
               setActionSession(s);
             }}
-            className="g-ghost min-w-[34px] min-h-[34px] rounded-lg flex items-center justify-center g-ink-3 hover:g-ink-1"
+            className="g-ghost w-7 h-7 r-sm flex items-center justify-center g-ink-3 hover:g-ink-1"
           >
             <IconMore />
           </button>
@@ -587,7 +587,7 @@ export const HomeScreen: React.FC = () => {
               onClick={toggleSidebarCollapsed}
               title="展开侧边栏 (⌘B)"
               aria-label="展开侧边栏"
-              className="g-ghost min-w-[34px] min-h-[34px] r-sm flex items-center justify-center g-ink-2 shrink-0"
+              className="g-ghost w-8 h-8 r-sm flex items-center justify-center g-ink-2 shrink-0"
             >
               <IconSidebar />
             </button>
@@ -621,7 +621,7 @@ export const HomeScreen: React.FC = () => {
             onClick={() => setOverlay('palette')}
             title="全局命令面板 (⌘K)"
             aria-label="全局命令面板"
-            className="g-ghost min-w-[34px] min-h-[34px] r-sm flex items-center justify-center g-ink-2"
+            className="g-ghost w-8 h-8 r-sm flex items-center justify-center g-ink-2"
           >
             <IconCommand />
           </button>
@@ -631,7 +631,7 @@ export const HomeScreen: React.FC = () => {
             onClick={() => setSearchOpen((v) => !v)}
             title="全文搜索会话"
             aria-label="搜索会话"
-            className={`g-ghost min-w-[34px] min-h-[34px] r-sm flex items-center justify-center ${searchOpen ? 'g-cyan' : 'g-ink-2'}`}
+            className={`g-ghost w-8 h-8 r-sm flex items-center justify-center ${searchOpen ? 'g-cyan' : 'g-ink-2'}`}
           >
             <IconSearch />
           </button>
@@ -641,7 +641,7 @@ export const HomeScreen: React.FC = () => {
             onClick={() => setScreen('settings')}
             title="设置"
             aria-label="设置"
-            className="g-ghost min-w-[34px] min-h-[34px] r-sm flex items-center justify-center g-ink-2"
+            className="g-ghost w-8 h-8 r-sm flex items-center justify-center g-ink-2"
           >
             <IconSettings />
           </button>
@@ -669,7 +669,7 @@ export const HomeScreen: React.FC = () => {
                 type="button"
                 onClick={() => setQuery('')}
                 aria-label="清空搜索"
-                className="g-ghost min-w-[34px] min-h-[34px] r-sm flex items-center justify-center g-ink-3"
+                className="g-ghost w-7 h-7 r-sm flex items-center justify-center g-ink-3"
               >
                 <IconClose className="w-3.5 h-3.5" />
               </button>
@@ -691,14 +691,14 @@ export const HomeScreen: React.FC = () => {
               type="button"
               onClick={() => setOverlay('feeds')}
               aria-label="收件箱动态"
-              className="g-card g-press px-2 py-1.5 r-sm flex items-center justify-between gap-1 text-left min-w-0"
+              className="g-card g-press px-1.5 py-1.5 r-sm flex flex-wrap items-center justify-between gap-1 text-left min-w-0"
             >
-              <span className="flex items-center gap-1 min-w-0">
+              <span className="flex items-center gap-1 shrink-0">
                 <IconBell className="w-3.5 h-3.5 g-cyan shrink-0" />
-                <span className="text-[11px] font-medium g-ink-1 truncate">收件箱</span>
+                <span className="text-[11px] font-medium g-ink-1 whitespace-nowrap">收件箱</span>
               </span>
               {feedBadge > 0 && (
-                <span className="px-1 py-0.5 r-xs bg-[var(--g-cyan-soft)] text-[9.5px] font-mono g-cyan shrink-0 leading-none">
+                <span className="px-0.5 py-0.5 r-xs bg-[var(--g-cyan-soft)] text-[9.5px] font-mono g-cyan shrink-0 leading-none">
                   {feedBadge}
                 </span>
               )}
@@ -708,14 +708,14 @@ export const HomeScreen: React.FC = () => {
               type="button"
               onClick={() => setOverlay('running')}
               aria-label="运行中任务"
-              className="g-card g-press px-2 py-1.5 r-sm flex items-center justify-between gap-1 text-left min-w-0"
+              className="g-card g-press px-1.5 py-1.5 r-sm flex flex-wrap items-center justify-between gap-1 text-left min-w-0"
             >
-              <span className="flex items-center gap-1 min-w-0">
+              <span className="flex items-center gap-1 shrink-0">
                 <IconPlay className="w-3 h-3 g-cyan shrink-0" />
-                <span className="text-[11px] font-medium g-ink-1 truncate">运行中</span>
+                <span className="text-[11px] font-medium g-ink-1 whitespace-nowrap">运行中</span>
               </span>
               {runningCount > 0 && (
-                <span className="px-1 py-0.5 r-xs bg-[var(--g-cyan-soft)] text-[9.5px] font-mono g-cyan shrink-0 leading-none">
+                <span className="px-0.5 py-0.5 r-xs bg-[var(--g-cyan-soft)] text-[9.5px] font-mono g-cyan shrink-0 leading-none">
                   {runningCount}
                 </span>
               )}
@@ -728,11 +728,11 @@ export const HomeScreen: React.FC = () => {
                 setScreen('plugins');
               }}
               aria-label="自动化定时任务"
-              className="g-card g-press px-2 py-1.5 r-sm flex items-center justify-between gap-1 text-left min-w-0"
+              className="g-card g-press px-1.5 py-1.5 r-sm flex flex-wrap items-center justify-between gap-1 text-left min-w-0"
             >
-              <span className="flex items-center gap-1 min-w-0">
+              <span className="flex items-center gap-1 shrink-0">
                 <IconClock className="w-3.5 h-3.5 g-ink-2 shrink-0" />
-                <span className="text-[11px] font-medium g-ink-1 truncate">自动化</span>
+                <span className="text-[11px] font-medium g-ink-1 whitespace-nowrap">自动化</span>
               </span>
               {triggers.length > 0 && (
                 <span className="text-[9.5px] font-mono g-ink-3 shrink-0 leading-none">{triggers.length}</span>
@@ -746,11 +746,11 @@ export const HomeScreen: React.FC = () => {
                 setScreen('plugins');
               }}
               aria-label="打开插件与 MCP"
-              className="g-card g-press px-2 py-1.5 r-sm flex items-center justify-between gap-1 text-left min-w-0"
+              className="g-card g-press px-1.5 py-1.5 r-sm flex flex-wrap items-center justify-between gap-1 text-left min-w-0"
             >
-              <span className="flex items-center gap-1 min-w-0">
+              <span className="flex items-center gap-1 shrink-0">
                 <IconPlugins className="w-3.5 h-3.5 g-ink-2 shrink-0" />
-                <span className="text-[11px] font-medium g-ink-1 truncate">插件</span>
+                <span className="text-[11px] font-medium g-ink-1 whitespace-nowrap">插件</span>
               </span>
               <IconChevRight className="w-[10px] h-[10px] g-ink-3 shrink-0" />
             </button>
@@ -777,7 +777,7 @@ export const HomeScreen: React.FC = () => {
                 type="button"
                 onClick={() => setNewGroupOpen(false)}
                 aria-label="取消新建分组"
-                className="g-ghost min-w-[34px] min-h-[34px] r-xs flex items-center justify-center g-ink-3"
+                className="g-ghost w-7 h-7 r-xs flex items-center justify-center g-ink-3"
               >
                 <IconClose className="w-3.5 h-3.5" />
               </button>
@@ -792,7 +792,7 @@ export const HomeScreen: React.FC = () => {
                   key={f.id}
                   type="button"
                   onClick={() => handleSelectFilter(f.id)}
-                  className={`min-h-[34px] px-2.5 r-sm text-[11.5px] font-medium shrink-0 border transition ${
+                  className={`h-7 px-2.5 r-sm text-[11.5px] font-medium shrink-0 border transition ${
                     effectiveFilter === f.id
                       ? 'border-[var(--g-cyan-ring)] bg-[var(--g-cyan-soft)] g-cyan'
                       : 'border-[var(--g-rule)] g-ink-2'
@@ -807,7 +807,7 @@ export const HomeScreen: React.FC = () => {
                   <button
                     type="button"
                     onClick={() => setGroupFilter(groupFilter === g ? '' : g)}
-                    className={`min-h-[34px] px-2.5 r-sm text-[11px] font-mono shrink-0 border transition ${
+                    className={`h-7 px-2.5 r-sm text-[11px] font-mono shrink-0 border transition ${
                       groupFilter === g
                         ? 'border-[var(--g-cyan-ring)] bg-[var(--g-cyan-soft)] g-cyan'
                         : 'border-[var(--g-rule)] g-ink-3'
@@ -821,7 +821,7 @@ export const HomeScreen: React.FC = () => {
                       title={`删除分组 #${g}`}
                       aria-label={`删除分组 #${g}`}
                       onClick={() => void deleteGroup(g)}
-                      className="g-ghost min-w-[34px] min-h-[34px] flex items-center justify-center text-[10px] g-ink-4 hover:text-rose-400"
+                      className="g-ghost w-5 h-5 flex items-center justify-center text-[10px] g-ink-4 hover:text-rose-400"
                     >
                       ×
                     </button>
@@ -1070,7 +1070,7 @@ export const HomeScreen: React.FC = () => {
                 e.stopPropagation();
                 setOverlay('new-session');
               }}
-              className="g-cta min-w-[34px] min-h-[34px] r-xs flex items-center justify-center shrink-0"
+              className="g-cta w-7 h-7 r-xs flex items-center justify-center shrink-0"
               style={{ clipPath: 'none' }}
             >
               <IconPlus className="w-3.5 h-3.5" />
@@ -1086,7 +1086,7 @@ export const HomeScreen: React.FC = () => {
                 aria-label="收起输入框"
                 title="收起输入框"
                 onClick={() => setComposerExpanded(false)}
-                className="g-card border g-rule-2 min-h-[34px] px-2.5 r-xs flex items-center gap-1 text-[10.5px] font-mono g-ink-3 hover:g-ink-1"
+                className="g-card border g-rule-2 h-6 px-2.5 r-xs flex items-center gap-1 text-[10.5px] font-mono g-ink-3 hover:g-ink-1"
               >
                 <IconChevDown className="w-3 h-3" />
                 <span>收起</span>
@@ -1140,7 +1140,7 @@ export const HomeScreen: React.FC = () => {
                 type="button"
                 aria-label="关闭会话操作菜单"
                 onClick={() => setActionSession(null)}
-                className="g-ghost min-w-[34px] min-h-[34px] r-sm flex items-center justify-center g-ink-3 shrink-0"
+                className="g-ghost w-7 h-7 r-sm flex items-center justify-center g-ink-3 shrink-0"
               >
                 <IconClose />
               </button>
@@ -1210,7 +1210,7 @@ export const HomeScreen: React.FC = () => {
                     setActionSession(null);
                     void updateSession(s.id, { groupId: e.target.value });
                   }}
-                  className="no-ios-zoom h-8 px-2 r-xs bg-[var(--g-glass-card)] border g-rule text-[12px] font-mono g-ink-1"
+                  className="h-8 px-2 r-xs bg-[var(--g-glass-card)] border g-rule text-[12px] font-mono g-ink-1"
                 >
                   <option value="">无分组</option>
                   {availableGroups.map((g) => (
@@ -1290,7 +1290,7 @@ export const HomeScreen: React.FC = () => {
             role="dialog"
             aria-modal="true"
             aria-label="归档或移除会话"
-            className="g-sheet border g-rule-2 rounded-[14px] p-4 w-full max-w-sm max-h-[85dvh] overflow-y-auto space-y-3"
+            className="g-sheet border g-rule-2 r-sm p-4 w-full max-w-sm max-h-[85dvh] overflow-y-auto space-y-3"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-center justify-between gap-2">
@@ -1299,7 +1299,7 @@ export const HomeScreen: React.FC = () => {
                 type="button"
                 aria-label="关闭归档对话框"
                 onClick={() => setConfirmDeleteTarget(null)}
-                className="g-ghost min-w-[34px] min-h-[34px] flex items-center justify-center g-ink-3"
+                className="g-ghost w-7 h-7 flex items-center justify-center g-ink-3"
               >
                 <IconClose className="w-3.5 h-3.5" />
               </button>
@@ -1311,7 +1311,7 @@ export const HomeScreen: React.FC = () => {
               <button
                 type="button"
                 onClick={() => setConfirmDeleteTarget(null)}
-                className="g-ghost min-h-[36px] px-3 rounded-lg text-[12px] g-ink-2"
+                className="g-ghost h-8 px-3 r-sm text-[12px] g-ink-2"
               >
                 取消
               </button>
@@ -1322,7 +1322,7 @@ export const HomeScreen: React.FC = () => {
                   setConfirmDeleteTarget(null);
                   void updateSession(s.id, { archived: true });
                 }}
-                className="g-card min-h-[36px] px-3 rounded-lg text-[12px] g-ink-1"
+                className="g-card h-8 px-3 r-sm text-[12px] g-ink-1"
               >
                 仅归档
               </button>
@@ -1333,7 +1333,7 @@ export const HomeScreen: React.FC = () => {
                   setConfirmDeleteTarget(null);
                   void deleteSession(id);
                 }}
-                className="min-h-[36px] px-3.5 rounded-lg text-[12px] font-medium text-white"
+                className="h-8 px-3.5 r-sm text-[12px] font-medium text-white"
                 style={{ background: 'var(--g-red)' }}
               >
                 归档并移除
@@ -1355,7 +1355,7 @@ export const HomeScreen: React.FC = () => {
             role="dialog"
             aria-modal="true"
             aria-label="重命名与标签"
-            className="g-sheet border g-rule-2 rounded-[14px] p-4 w-full max-w-sm max-h-[85dvh] overflow-y-auto space-y-3"
+            className="g-sheet border g-rule-2 r-sm p-4 w-full max-w-sm max-h-[85dvh] overflow-y-auto space-y-3"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-center justify-between gap-2">
@@ -1364,7 +1364,7 @@ export const HomeScreen: React.FC = () => {
                 type="button"
                 aria-label="关闭重命名对话框"
                 onClick={() => setRenameTarget(null)}
-                className="g-ghost min-w-[34px] min-h-[34px] flex items-center justify-center g-ink-3"
+                className="g-ghost w-7 h-7 flex items-center justify-center g-ink-3"
               >
                 <IconClose className="w-3.5 h-3.5" />
               </button>
@@ -1375,7 +1375,7 @@ export const HomeScreen: React.FC = () => {
               onChange={(e) => setRenameText(e.target.value)}
               autoFocus
               aria-label="会话标题"
-              className="w-full h-9 px-3 rounded-lg bg-[var(--g-glass-card)] border g-rule-2 text-[14px] g-ink-1 outline-none focus:border-[var(--g-cyan-ring)]"
+              className="w-full h-9 px-3 r-sm bg-[var(--g-glass-card)] border g-rule-2 text-[14px] g-ink-1 outline-none focus:border-[var(--g-cyan-ring)]"
             />
             <input
               type="text"
@@ -1383,17 +1383,17 @@ export const HomeScreen: React.FC = () => {
               onChange={(e) => setTagsDraft(e.target.value)}
               placeholder="标签（逗号分隔，清空保存即可移除所有标签）"
               aria-label="会话标签"
-              className="w-full h-9 px-3 rounded-lg bg-[var(--g-glass-card)] border g-rule-2 text-[12.5px] font-mono g-ink-1 outline-none"
+              className="w-full h-9 px-3 r-sm bg-[var(--g-glass-card)] border g-rule-2 text-[12.5px] font-mono g-ink-1 outline-none"
             />
             <div className="flex items-center justify-end gap-2">
               <button
                 type="button"
                 onClick={() => setRenameTarget(null)}
-                className="g-ghost min-h-[36px] px-3 rounded-lg text-[12.5px] g-ink-2"
+                className="g-ghost h-8 px-3 r-sm text-[12.5px] g-ink-2"
               >
                 取消
               </button>
-              <button type="submit" className="g-cta min-h-[36px] px-4 rounded-lg text-[12.5px] font-medium">
+              <button type="submit" className="g-cta h-8 px-4 r-sm text-[12.5px] font-medium">
                 保存
               </button>
             </div>

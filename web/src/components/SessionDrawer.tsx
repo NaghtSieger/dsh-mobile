@@ -19,7 +19,7 @@ import type {
   ThemeMode,
   UnifiedSession,
 } from '../types';
-import { ResponsiveSheet } from './ui/ResponsiveSheet';
+import { hasOpenSheet, ResponsiveSheet } from './ui/ResponsiveSheet';
 import {
   IconAgy,
   IconArchive,
@@ -94,6 +94,7 @@ export const SessionDrawer: React.FC<SessionDrawerProps> = ({ variant = 'drawer'
     screen,
     setScreen,
     setPluginsTab,
+    overlay,
     setOverlay,
     refreshSessions,
     createSession,
@@ -176,17 +177,20 @@ export const SessionDrawer: React.FC<SessionDrawerProps> = ({ variant = 'drawer'
     };
   }, [isSidebar, drawerOpen, searchQuery, hostFilter]);
 
-  // Escape closes the custom Rename modal.
+  // Let sheets and other app overlays own Escape before drawer-local dialogs.
   useEffect(() => {
-    if (!renameTarget) return;
+    if (overlay || (isSidebar ? !renameTarget && !confirmDeleteId : !drawerOpen)) return;
     const onKeyDown = (ev: KeyboardEvent) => {
-      if (ev.key !== 'Escape') return;
+      if (ev.key !== 'Escape' || ev.defaultPrevented || hasOpenSheet()) return;
       ev.preventDefault();
-      setRenameTarget(null);
+      ev.stopImmediatePropagation();
+      if (renameTarget) setRenameTarget(null);
+      else if (confirmDeleteId) setConfirmDeleteId(null);
+      else setDrawerOpen(false);
     };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [renameTarget]);
+    window.addEventListener('keydown', onKeyDown, true);
+    return () => window.removeEventListener('keydown', onKeyDown, true);
+  }, [overlay, isSidebar, drawerOpen, renameTarget, confirmDeleteId, setDrawerOpen]);
 
   const ftsMatchedIds = useMemo(() => new Set(Object.keys(ftsMatches)), [ftsMatches]);
 
@@ -305,7 +309,7 @@ export const SessionDrawer: React.FC<SessionDrawerProps> = ({ variant = 'drawer'
     showToast(`主题已切换: ${THEME_LABELS[next]}`);
   };
 
-  const rowH = prefs.compactList ? 'min-h-[36px]' : 'min-h-[41px]';
+  const rowH = prefs.compactList ? 'min-h-9' : 'min-h-[41px]';
   const visibleIds = visibleSessions.map((s) => s.id);
 
   const persistCustomOrder = (nextOrder: string[]) => {
@@ -422,7 +426,7 @@ export const SessionDrawer: React.FC<SessionDrawerProps> = ({ variant = 'drawer'
                   setConfirmDeleteId(null);
                   void deleteSession(s.id);
                 }}
-                className="px-2 min-h-[34px] r-xs text-[10px] font-mono text-white"
+                className="px-1.5 h-6 r-xs text-[10px] font-mono text-white"
                 style={{ background: 'var(--g-red)' }}
               >
                 归档
@@ -430,7 +434,7 @@ export const SessionDrawer: React.FC<SessionDrawerProps> = ({ variant = 'drawer'
               <button
                 type="button"
                 onClick={() => setConfirmDeleteId(null)}
-                className="g-ghost px-2 min-h-[34px] text-[10px] font-mono g-ink-3"
+                className="g-ghost px-1.5 h-6 text-[10px] font-mono g-ink-3"
               >
                 取消
               </button>
@@ -453,7 +457,7 @@ export const SessionDrawer: React.FC<SessionDrawerProps> = ({ variant = 'drawer'
                     onClick={() =>
                       persistCustomOrder(moveItemInCustomOrder(customOrder, visibleIds, s.id, 'up'))
                     }
-                    className="g-ghost min-w-[34px] min-h-[34px] text-[10px] font-mono g-ink-3"
+                    className="g-ghost w-5 h-5 text-[10px] font-mono g-ink-3"
                   >
                     ↑
                   </button>
@@ -463,7 +467,7 @@ export const SessionDrawer: React.FC<SessionDrawerProps> = ({ variant = 'drawer'
                     onClick={() =>
                       persistCustomOrder(moveItemInCustomOrder(customOrder, visibleIds, s.id, 'down'))
                     }
-                    className="g-ghost min-w-[34px] min-h-[34px] text-[10px] font-mono g-ink-3"
+                    className="g-ghost w-5 h-5 text-[10px] font-mono g-ink-3"
                   >
                     ↓
                   </button>
@@ -478,7 +482,7 @@ export const SessionDrawer: React.FC<SessionDrawerProps> = ({ variant = 'drawer'
                   e.stopPropagation();
                   setActionSession(s);
                 }}
-                className="g-ghost min-w-[34px] min-h-[34px] flex items-center justify-center shrink-0 opacity-75 hover:opacity-100"
+                className="g-ghost w-6 h-6 flex items-center justify-center shrink-0 opacity-75 hover:opacity-100"
               >
                 <IconMore className="w-3.5 h-3.5" />
               </button>
@@ -540,7 +544,7 @@ export const SessionDrawer: React.FC<SessionDrawerProps> = ({ variant = 'drawer'
               onClick={() => setOverlay('new-session')}
               title="新建会话 (⌘N)"
               aria-label="新建会话"
-              className="g-ghost min-w-[34px] min-h-[34px] r-sm flex items-center justify-center g-cyan shrink-0"
+              className="g-ghost w-7 h-7 r-sm flex items-center justify-center g-cyan shrink-0"
             >
               <IconPlus />
             </button>
@@ -550,7 +554,7 @@ export const SessionDrawer: React.FC<SessionDrawerProps> = ({ variant = 'drawer'
               onClick={toggleSidebarCollapsed}
               title="收起侧边栏 (⌘B)"
               aria-label="收起侧边栏"
-              className="g-ghost min-w-[34px] min-h-[34px] r-sm flex items-center justify-center g-ink-2 shrink-0"
+              className="g-ghost w-7 h-7 r-sm flex items-center justify-center g-ink-2 shrink-0"
             >
               <IconSidebar />
             </button>
@@ -600,7 +604,7 @@ export const SessionDrawer: React.FC<SessionDrawerProps> = ({ variant = 'drawer'
               onClick={handleCycleTheme}
               title={`切换主题（当前: ${THEME_LABELS[currentTheme]}）`}
               aria-label="切换主题"
-              className="g-ghost min-w-[34px] min-h-[34px] r-sm flex items-center justify-center"
+              className="g-ghost w-7 h-7 r-sm flex items-center justify-center"
             >
               {isLightTheme ? <IconThemeSun /> : <IconThemeMoon />}
             </button>
@@ -610,7 +614,7 @@ export const SessionDrawer: React.FC<SessionDrawerProps> = ({ variant = 'drawer'
               onClick={() => setSearchOpen((v) => !v)}
             title="搜索会话"
             aria-label="搜索会话"
-              className={`g-ghost min-w-[34px] min-h-[34px] r-sm flex items-center justify-center ${searchOpen ? 'g-cyan' : ''}`}
+              className={`g-ghost w-7 h-7 r-sm flex items-center justify-center ${searchOpen ? 'g-cyan' : ''}`}
             >
               <IconSearch />
             </button>
@@ -623,7 +627,7 @@ export const SessionDrawer: React.FC<SessionDrawerProps> = ({ variant = 'drawer'
               }}
               title="设置"
               aria-label="设置"
-              className="g-ghost min-w-[34px] min-h-[34px] r-sm flex items-center justify-center"
+              className="g-ghost w-7 h-7 r-sm flex items-center justify-center"
             >
               <IconSettings />
             </button>
@@ -682,7 +686,7 @@ export const SessionDrawer: React.FC<SessionDrawerProps> = ({ variant = 'drawer'
                 type="button"
                 onClick={() => setSearchQuery('')}
                 aria-label="清空搜索"
-                className="g-ghost min-w-[34px] min-h-[34px] r-xs flex items-center justify-center shrink-0 g-ink-3"
+                className="g-ghost w-6 h-6 r-xs flex items-center justify-center shrink-0 g-ink-3"
               >
                 <IconClose className="w-3 h-3" />
               </button>
@@ -692,7 +696,7 @@ export const SessionDrawer: React.FC<SessionDrawerProps> = ({ variant = 'drawer'
               onClick={() => void handleRefresh()}
               title="同步会话列表"
               aria-label="同步会话列表"
-              className="g-ghost min-w-[34px] min-h-[34px] r-xs flex items-center justify-center shrink-0"
+              className="g-ghost w-7 h-7 r-xs flex items-center justify-center shrink-0"
             >
               <IconRestart className={`w-3.5 h-3.5 ${refreshing ? 'animate-spin g-cyan' : ''}`} />
             </button>
@@ -768,7 +772,7 @@ export const SessionDrawer: React.FC<SessionDrawerProps> = ({ variant = 'drawer'
               key={f.id}
               type="button"
               onClick={() => setDrawerFilter(f.id)}
-              className={`min-h-[34px] px-2 r-xs text-[10.5px] shrink-0 border transition ${
+              className={`h-6 px-1.5 r-xs text-[10.5px] shrink-0 border transition ${
                 drawerFilter === f.id
                   ? 'border-[var(--g-cyan-ring)] bg-[var(--g-cyan-soft)] g-cyan font-medium'
                   : 'border-[var(--g-rule)] g-ink-3'
@@ -782,7 +786,7 @@ export const SessionDrawer: React.FC<SessionDrawerProps> = ({ variant = 'drawer'
               key={g}
               type="button"
               onClick={() => setDrawerGroup(drawerGroup === g ? '' : g)}
-              className={`min-h-[34px] px-2 r-xs text-[10.5px] font-mono shrink-0 border transition ${
+              className={`h-6 px-2 r-xs text-[10.5px] font-mono shrink-0 border transition ${
                 drawerGroup === g
                   ? 'border-[var(--g-cyan-ring)] bg-[var(--g-cyan-soft)] g-cyan'
                   : 'border-[var(--g-rule)] g-ink-3'
@@ -873,7 +877,7 @@ export const SessionDrawer: React.FC<SessionDrawerProps> = ({ variant = 'drawer'
                     onClick={(e) => handleQuickNewInWorkspace(e, grp)}
                     title={`在 ${grp.workspaceLabel} 新建会话`}
                     aria-label={`在 ${grp.workspaceLabel} 新建会话`}
-                    className="g-ghost min-w-[34px] min-h-[34px] flex items-center justify-center ml-0.5 shrink-0"
+                    className="g-ghost w-7 h-7 flex items-center justify-center ml-0.5 shrink-0"
                   >
                     <IconPlus />
                   </button>
@@ -984,7 +988,7 @@ export const SessionDrawer: React.FC<SessionDrawerProps> = ({ variant = 'drawer'
                 type="button"
                 aria-label="关闭会话操作"
                 onClick={() => setActionSession(null)}
-                className="g-ghost min-w-[34px] min-h-[34px] r-sm flex items-center justify-center"
+                className="g-ghost w-7 h-7 r-sm flex items-center justify-center"
               >
                 <IconClose />
               </button>
@@ -1050,7 +1054,7 @@ export const SessionDrawer: React.FC<SessionDrawerProps> = ({ variant = 'drawer'
                     setActionSession(null);
                     void updateSession(s.id, { groupId: e.target.value });
                   }}
-                  className="no-ios-zoom h-8 px-2 r-xs bg-[var(--g-glass-card)] border g-rule text-[12px] font-mono g-ink-1"
+                  className="h-8 px-2 r-xs bg-[var(--g-glass-card)] border g-rule text-[12px] font-mono g-ink-1"
                 >
                   <option value="">无分组</option>
                   {availableGroups.map((g) => (
@@ -1136,7 +1140,7 @@ export const SessionDrawer: React.FC<SessionDrawerProps> = ({ variant = 'drawer'
                 type="button"
                 aria-label="关闭重命名对话框"
                 onClick={() => setRenameTarget(null)}
-                className="g-ghost min-w-[34px] min-h-[34px] flex items-center justify-center g-ink-3"
+                className="g-ghost w-7 h-7 flex items-center justify-center g-ink-3"
               >
                 <IconClose className="w-3.5 h-3.5" />
               </button>
@@ -1158,10 +1162,10 @@ export const SessionDrawer: React.FC<SessionDrawerProps> = ({ variant = 'drawer'
               className="w-full h-9 px-3 r-sm bg-[var(--g-glass-card)] border g-rule-2 text-[12.5px] font-mono g-ink-1 outline-none"
             />
             <div className="flex justify-end gap-2">
-              <button type="button" onClick={() => setRenameTarget(null)} className="g-ghost min-h-[36px] px-3 text-[12px]">
+              <button type="button" onClick={() => setRenameTarget(null)} className="g-ghost h-8 px-3 text-[12px]">
                 取消
               </button>
-              <button type="submit" className="g-cta min-h-[36px] px-4 text-[12px] font-medium">
+              <button type="submit" className="g-cta h-8 px-4 text-[12px] font-medium">
                 保存
               </button>
             </div>

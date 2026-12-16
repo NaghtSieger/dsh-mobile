@@ -155,7 +155,7 @@ export const WordDiffViewer: React.FC<{
         <button
           type="button"
           onClick={() => setSplitMode((v) => !v)}
-          className="g-ghost px-2 min-w-[34px] min-h-[34px] flex items-center gap-1 g-ink-2"
+          className="g-ghost px-1.5 h-5 flex items-center gap-1 g-ink-2"
         >
           <IconSplit className="w-3 h-3" />
           <span>{splitMode ? 'Unified' : 'Split'}</span>
@@ -346,7 +346,7 @@ export const CompactionStepBanner: React.FC<{ info: CompactionStepInfo }> = ({ i
             <button
               type="button"
               onClick={() => setOpen((v) => !v)}
-              className="g-ghost px-2 min-w-[34px] min-h-[34px] text-[10px] g-ink-3"
+              className="g-ghost px-1.5 h-5 text-[10px] g-ink-3"
             >
               {open ? '收起摘要' : '查看摘要'}
             </button>
@@ -510,7 +510,7 @@ export const InlineMcpAppSlot: React.FC<{
               },
             })
           }
-          className="g-ghost px-2 min-h-[34px] text-[10.5px] g-cyan flex items-center gap-1 shrink-0"
+          className="g-ghost px-1.5 h-6 text-[10.5px] g-cyan flex items-center gap-1 shrink-0"
         >
           <IconLayers className="w-3 h-3" />
           <span>侧栏打开</span>
@@ -690,7 +690,7 @@ const SubagentStepCard: React.FC<{
             <button
               type="button"
               onClick={() => onJumpSubagent(tool.subagentSessionId!)}
-              className="g-card g-press min-h-[34px] px-2.5 r-xs text-[10.5px] font-mono g-cyan hover:border-[var(--g-cyan)]"
+              className="g-card g-press h-6 px-2 r-xs text-[10.5px] font-mono g-cyan hover:border-[var(--g-cyan)]"
             >
               进入子代理对话 →
             </button>
@@ -700,7 +700,7 @@ const SubagentStepCard: React.FC<{
               type="button"
               onClick={() => onReferenceSession(tool.subagentSessionId!)}
               title="引用此子代理到输入框 (@conversation)"
-              className="g-ghost min-h-[34px] px-2.5 r-xs text-[10.5px] font-mono g-ink-3 flex items-center gap-1"
+              className="g-ghost h-6 px-2 r-xs text-[10.5px] font-mono g-ink-3 flex items-center gap-1"
             >
               <IconAt className="w-3 h-3" />
               <span>引用</span>
@@ -758,7 +758,7 @@ const WorkflowStepCard: React.FC<{
             title="引用工作流子代理"
             aria-label="引用工作流子代理"
             onClick={() => onReferenceSession(ag.conversationId!)}
-            className="g-ghost min-w-[34px] min-h-[34px] flex items-center justify-center g-ink-3"
+            className="g-ghost w-6 h-6 flex items-center justify-center g-ink-3"
           >
             <IconAt className="w-3 h-3" />
           </button>
@@ -767,7 +767,7 @@ const WorkflowStepCard: React.FC<{
           <button
             type="button"
             onClick={() => onJumpSubagent(ag.conversationId!)}
-            className="g-card px-2.5 min-h-[34px] r-xs text-[10px] font-mono g-cyan"
+            className="g-card px-2 h-6 r-xs text-[10px] font-mono g-cyan"
           >
             查看 →
           </button>
@@ -879,7 +879,7 @@ const SwarmStepCard: React.FC<{
           <button
             type="button"
             onClick={onOpenSwarm}
-            className="g-card g-press px-2.5 min-h-[34px] r-xs text-[10.5px] font-mono g-cyan shrink-0"
+            className="g-card g-press px-2 h-6 r-xs text-[10.5px] font-mono g-cyan shrink-0"
           >
             打开子代理面板 →
           </button>

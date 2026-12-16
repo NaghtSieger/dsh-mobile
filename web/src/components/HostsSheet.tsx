@@ -300,13 +300,13 @@ export const HostsSheet: React.FC = () => {
             value={pairInput}
             onChange={(e) => setPairInput(e.target.value)}
             placeholder="http://127.0.0.1:3080/?token=... 或 dsh-peer://... (配对入口 :58942)"
-            className="flex-1 min-w-[200px] px-2.5 py-1.5 r-sm g-card text-[11.5px] font-mono g-ink-1 outline-none focus:border-[var(--g-cyan-ring)]"
+            className="flex-1 min-w-[200px] px-2.5 h-7 r-xs g-card text-[11.5px] font-mono g-ink-1 outline-none focus:border-[var(--g-cyan-ring)]"
           />
           <input
             value={pairName}
             onChange={(e) => setPairName(e.target.value)}
             placeholder="别名 (可选)"
-            className="w-28 px-2 py-1.5 r-sm g-card text-[11.5px] g-ink-1 outline-none"
+            className="w-28 px-2 h-7 r-xs g-card text-[11.5px] g-ink-1 outline-none"
           />
           <button
             type="submit"
@@ -457,7 +457,7 @@ export const HostsSheet: React.FC = () => {
                     const found = sshConfigHosts.find((x) => x.alias === e.target.value);
                     if (found) applySshConfigEntry(found);
                   }}
-                  className="h-6 px-1.5 rounded g-card border g-rule text-[10.5px] font-mono g-cyan max-w-[190px]"
+                  className="h-7 px-1.5 r-xs g-card border g-rule text-[11px] font-mono g-cyan max-w-[190px]"
                 >
                   <option value="">从 ~/.ssh/config 导入...</option>
                   {sshConfigHosts.map((entry) => (
@@ -475,12 +475,12 @@ export const HostsSheet: React.FC = () => {
                 onChange={(e) => setName(e.target.value)}
                 placeholder="显示名称 (如 Mac / Linux)"
                 required
-                className="px-2.5 py-1.5 r-sm g-card text-[12px] g-ink-1 outline-none focus:border-[var(--g-cyan-ring)]"
+                className="px-2.5 h-8 r-sm g-card text-[12px] g-ink-1 outline-none focus:border-[var(--g-cyan-ring)]"
               />
               <select
                 value={kind}
                 onChange={(e) => setKind(e.target.value as HostKind)}
-                className="px-2.5 py-1.5 r-sm g-card text-[12px] g-ink-1 outline-none"
+                className="px-2.5 h-8 r-sm g-card text-[12px] g-ink-1 outline-none"
               >
                 <option value="dsh-direct">DSH 直连 (HTTP/WS)</option>
                 <option value="dsh-relay">DSH Relay 中继</option>
@@ -492,7 +492,7 @@ export const HostsSheet: React.FC = () => {
               <select
                 value={platform}
                 onChange={(e) => setPlatform(e.target.value as 'linux' | 'darwin')}
-                className="px-2.5 py-1.5 r-sm g-card text-[12px] g-ink-1 outline-none"
+                className="px-2.5 h-8 r-sm g-card text-[12px] g-ink-1 outline-none"
               >
                 <option value="linux">Linux</option>
                 <option value="darwin">macOS</option>
@@ -503,14 +503,14 @@ export const HostsSheet: React.FC = () => {
               value={dshUrl}
               onChange={(e) => setDshUrl(e.target.value)}
               placeholder="DSH Base URL (如 http://127.0.0.1:3080 或 https://<host>.ts.net:58942)"
-              className="w-full px-2.5 py-1.5 r-sm g-card text-[12px] font-mono g-ink-1 outline-none focus:border-[var(--g-cyan-ring)]"
+              className="w-full px-2.5 h-8 r-sm g-card text-[12px] font-mono g-ink-1 outline-none focus:border-[var(--g-cyan-ring)]"
             />
 
             <div className="grid grid-cols-2 gap-2">
               <select
                 value={authMode}
                 onChange={(e) => setAuthMode(e.target.value as NonNullable<HostConfig['authMode']>)}
-                className="px-2.5 py-1.5 r-sm g-card text-[11.5px] font-mono g-ink-1 outline-none"
+                className="px-2.5 h-7 r-xs g-card text-[11.5px] font-mono g-ink-1 outline-none"
               >
                 <option value="direct">直连 (Launch Token 换 Cookie)</option>
                 <option value="relay">Relay 中继 (Relay Token)</option>
@@ -524,7 +524,7 @@ export const HostsSheet: React.FC = () => {
                   authMode === 'relay' ? setRelayToken(e.target.value) : setLaunchToken(e.target.value)
                 }
                 placeholder={authMode === 'relay' ? 'Relay Token (可选)' : 'DSH Launch Token (可选)'}
-                className="px-2.5 py-1.5 r-sm g-card text-[11.5px] font-mono g-ink-1 outline-none"
+                className="px-2.5 h-7 r-xs g-card text-[11.5px] font-mono g-ink-1 outline-none"
               />
             </div>
 
@@ -534,13 +534,13 @@ export const HostsSheet: React.FC = () => {
                   value={peerHostId}
                   onChange={(e) => setPeerHostId(e.target.value)}
                   placeholder="Peer Host ID (DSH PeerMesh, 可选)"
-                  className="px-2.5 py-1.5 r-sm g-card text-[11.5px] font-mono g-ink-1 outline-none"
+                  className="px-2.5 h-7 r-xs g-card text-[11.5px] font-mono g-ink-1 outline-none"
                 />
                 <input
                   value={spkiPin}
                   onChange={(e) => setSpkiPin(e.target.value)}
                   placeholder="SPKI SHA-256 Pin (Relay, 可选)"
-                  className="px-2.5 py-1.5 r-sm g-card text-[11.5px] font-mono g-ink-1 outline-none"
+                  className="px-2.5 h-7 r-xs g-card text-[11.5px] font-mono g-ink-1 outline-none"
                 />
               </div>
             )}
@@ -551,20 +551,20 @@ export const HostsSheet: React.FC = () => {
                   value={sshHost}
                   onChange={(e) => setSshHost(e.target.value)}
                   placeholder="SSH 主机别名或 user@host (用于文件/Git/终端辅助)"
-                  className="w-full px-2.5 py-1.5 r-sm g-card text-[12px] font-mono g-ink-1 outline-none"
+                  className="w-full px-2.5 h-8 r-sm g-card text-[12px] font-mono g-ink-1 outline-none"
                 />
                 <div className="grid grid-cols-3 gap-2">
                   <input
                     value={fallbackSshHost}
                     onChange={(e) => setFallbackSshHost(e.target.value)}
                     placeholder="备用 SSH 主机 (可选)"
-                    className="px-2 py-1.5 r-sm g-card text-[11.5px] font-mono g-ink-1 outline-none"
+                    className="px-2 h-7 r-xs g-card text-[11.5px] font-mono g-ink-1 outline-none"
                   />
                   <input
                     value={sshUser}
                     onChange={(e) => setSshUser(e.target.value)}
                     placeholder="SSH User"
-                    className="px-2 py-1.5 r-sm g-card text-[11.5px] font-mono g-ink-1 outline-none"
+                    className="px-2 h-7 r-xs g-card text-[11.5px] font-mono g-ink-1 outline-none"
                   />
                   <input
                     type="number"
@@ -573,7 +573,7 @@ export const HostsSheet: React.FC = () => {
                     value={sshPort}
                     onChange={(e) => setSshPort(e.target.value)}
                     placeholder="Port (22)"
-                    className="px-2 py-1.5 r-sm g-card text-[11.5px] font-mono g-ink-1 outline-none"
+                    className="px-2 h-7 r-xs g-card text-[11.5px] font-mono g-ink-1 outline-none"
                   />
                 </div>
                 <div className="grid grid-cols-2 gap-2">
@@ -581,13 +581,13 @@ export const HostsSheet: React.FC = () => {
                     value={sshIdentityFile}
                     onChange={(e) => setSshIdentityFile(e.target.value)}
                     placeholder="SSH Identity File (如 ~/.ssh/id_ed25519, 可选)"
-                    className="px-2 py-1.5 r-sm g-card text-[11.5px] font-mono g-ink-1 outline-none"
+                    className="px-2 h-7 r-xs g-card text-[11.5px] font-mono g-ink-1 outline-none"
                   />
                   <input
                     value={remoteHome}
                     onChange={(e) => setRemoteHome(e.target.value)}
                     placeholder="远端 Home 目录 (如 /home/user, 可选)"
-                    className="px-2 py-1.5 r-sm g-card text-[11.5px] font-mono g-ink-1 outline-none"
+                    className="px-2 h-7 r-xs g-card text-[11.5px] font-mono g-ink-1 outline-none"
                   />
                 </div>
               </>
@@ -625,7 +625,7 @@ export const HostsSheet: React.FC = () => {
                     }
                   }}
                   placeholder="输入目录路径后按 Enter 或点击 + 添加"
-                  className="flex-1 px-2.5 py-1.5 r-sm g-card text-[12px] font-mono g-ink-1 outline-none"
+                  className="flex-1 px-2.5 h-8 r-sm g-card text-[12px] font-mono g-ink-1 outline-none"
                 />
                 <button
                   type="button"

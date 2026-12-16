@@ -1746,14 +1746,14 @@ export const PluginsScreen: React.FC = () => {
   return (
     <div className="flex flex-col h-full w-full relative z-10 overflow-hidden anim-in">
       {/* Top Chrome Header — 2 clean PRTS bars */}
-      <div className="g-chrome-top prts-halftone border-b g-rule shrink-0 z-20 safe-top safe-x relative">
-        {/* Bar 1 (46px): Back + Title + compact Host·Workspace chip + Refresh */}
-        <div className="px-2.5 h-[46px] flex items-center gap-1.5 relative z-10">
+      <header className="g-chrome-top border-b g-rule shrink-0 z-20 safe-top safe-x">
+        {/* Bar 1 (44px): Back + Title + compact Host·Workspace chip + Refresh */}
+        <div className="px-3 h-11 flex items-center gap-1.5 relative z-10">
           <button
             type="button"
             onClick={() => goBackScreen('home')}
             aria-label="返回上一页"
-            className="g-ghost w-9 h-9 flex items-center justify-center shrink-0"
+            className="g-ghost w-7 h-7 r-sm flex items-center justify-center shrink-0"
           >
             <IconBack />
           </button>
@@ -1765,7 +1765,7 @@ export const PluginsScreen: React.FC = () => {
             onClick={() => setContextPopoverOpen((v) => !v)}
             aria-label="切换目标主机与工作区"
             aria-expanded={contextPopoverOpen}
-            className={`flex-1 min-w-0 h-8 px-2 r-xs border font-mono text-[11px] flex items-center gap-1.5 truncate transition ${
+            className={`flex-1 min-w-0 h-7 px-2 r-xs border font-mono text-[11px] flex items-center gap-1.5 truncate transition ${
               contextPopoverOpen
                 ? 'g-card-2 border-[var(--g-cyan-ring)] g-cyan'
                 : 'g-card border-[var(--g-rule)] g-ink-2'
@@ -1780,7 +1780,7 @@ export const PluginsScreen: React.FC = () => {
             type="button"
             onClick={() => void handleRefresh()}
             aria-label="刷新插件与 MCP"
-            className="g-ghost w-9 h-9 flex items-center justify-center g-cyan shrink-0"
+            className="g-ghost w-7 h-7 r-sm flex items-center justify-center g-cyan shrink-0"
           >
             <IconRestart className={refreshing ? 'animate-spin' : ''} />
           </button>
@@ -1796,7 +1796,7 @@ export const PluginsScreen: React.FC = () => {
                   aria-label="选择目标主机"
                   value={selectedHostId}
                   onChange={(e) => setSelectedHostId(e.target.value)}
-                  className="flex-1 h-8 px-2 r-xs bg-[var(--g-glass-card)] border g-rule text-[11.5px] font-mono g-ink-1 no-ios-zoom"
+                  className="flex-1 h-8 px-2 r-xs bg-[var(--g-glass-card)] border g-rule text-[11.5px] font-mono g-ink-1"
                 >
                   {hosts.map((h) => (
                     <option key={h.id} value={h.id}>
@@ -1831,7 +1831,7 @@ export const PluginsScreen: React.FC = () => {
                       setSelectedWorkspace(e.target.value);
                     }
                   }}
-                  className="flex-1 min-w-0 h-8 px-2 r-xs bg-[var(--g-glass-card)] border g-rule text-[11.5px] font-mono g-ink-1 truncate no-ios-zoom"
+                  className="flex-1 min-w-0 h-8 px-2 r-xs bg-[var(--g-glass-card)] border g-rule text-[11.5px] font-mono g-ink-1 truncate"
                 >
                   {availableWorkspaces.map((w) => (
                     <option key={w} value={w}>
@@ -1901,7 +1901,7 @@ export const PluginsScreen: React.FC = () => {
               key={item.id}
               type="button"
               onClick={item.onClick}
-              className={`relative h-full px-2 sm:px-2.5 text-[11.5px] sm:text-[12px] font-mono whitespace-nowrap shrink-0 transition flex items-center ${
+              className={`relative whitespace-nowrap shrink-0 h-8 px-2.5 text-[11.5px] sm:text-[12px] font-mono transition flex items-center ${
                 item.active ? 'g-cyan font-semibold' : 'g-ink-3 hover:g-ink-1'
               }`}
             >
@@ -1911,7 +1911,7 @@ export const PluginsScreen: React.FC = () => {
           ))}
         </div>
         <div className="prts-stripe-cyan" />
-      </div>
+      </header>
 
       <div className="flex-1 overflow-y-auto phone-scroll safe-px-35 py-3.5 safe-bottom">
         <div className="max-w-[920px] mx-auto space-y-4">
@@ -2020,7 +2020,7 @@ export const PluginsScreen: React.FC = () => {
                       onChange={(e) => setInstallTarget(e.target.value)}
                       disabled={pluginsDisabled}
                       placeholder="安装插件 ID (marketplace/plugin/slug)、Git URL 或本地路径..."
-                      className="flex-1 h-8 px-2.5 rounded-lg bg-[var(--g-glass-card)] border g-rule-2 text-[12px] font-mono g-ink-1 outline-none disabled:opacity-50"
+                      className="flex-1 h-8 px-2.5 r-xs bg-[var(--g-glass-card)] border g-rule-2 text-[12px] font-mono g-ink-1 outline-none disabled:opacity-50"
                     />
                     <button
                       type="submit"
@@ -2122,12 +2122,12 @@ export const PluginsScreen: React.FC = () => {
                                 )}
                               </button>
 
-                              <div className="flex items-center gap-1 shrink-0">
+                              <div className="flex items-center gap-1.5 shrink-0">
                                 {(p.needsSetup || (p.variables && p.variables.length > 0)) && (
                                   <button
                                     type="button"
                                     onClick={() => void handleOpenVariablesModal(p)}
-                                    className="g-card h-6 px-2 r-xs text-[10px] font-mono g-cyan"
+                                    className="g-card h-6 inline-flex items-center px-2 r-xs text-[10px] font-mono g-cyan"
                                   >
                                     配置变量
                                   </button>
@@ -2139,7 +2139,7 @@ export const PluginsScreen: React.FC = () => {
                                     disabled={busyPlugin === key}
                                     onClick={() => void handleUpdatePlugin(p)}
                                     title="从市集或源更新插件"
-                                    className={`g-card h-6 px-2 r-xs text-[10px] font-mono ${
+                                    className={`g-card h-6 inline-flex items-center px-2 r-xs text-[10px] font-mono ${
                                       p.updatable ? 'g-cyan border-[var(--g-cyan-ring)]' : 'g-ink-2'
                                     }`}
                                   >
@@ -2150,7 +2150,7 @@ export const PluginsScreen: React.FC = () => {
                                 {isBuiltin ? (
                                   <span
                                     title="内置官方插件仅支持停用，不可卸载"
-                                    className="px-1.5 py-0.5 text-[9.5px] font-mono g-ink-4 border g-rule r-xs"
+                                    className="px-1.5 h-6 inline-flex items-center text-[9.5px] font-mono g-ink-4 border g-rule r-xs"
                                   >
                                     内置
                                   </span>
@@ -2159,7 +2159,7 @@ export const PluginsScreen: React.FC = () => {
                                     type="button"
                                     aria-label={`卸载插件 ${p.name}`}
                                     onClick={() => void uninstallPlugin(key, selectedHostId)}
-                                    className="g-ghost w-7 h-7 flex items-center justify-center text-rose-400 shrink-0"
+                                    className="g-ghost w-6 h-6 r-xs flex items-center justify-center text-rose-400 shrink-0"
                                   >
                                     <IconTrash className="w-3.5 h-3.5" />
                                   </button>
@@ -2170,9 +2170,9 @@ export const PluginsScreen: React.FC = () => {
                                   disabled={busyPlugin === key || (pluginsDisabled && !p.enabled)}
                                   aria-label={`${p.enabled ? '停用' : '启用'}插件 ${p.name}`}
                                   onClick={() => void handleTogglePlugin(key, !p.enabled)}
-                                  className={`g-tog ${p.enabled ? 'on' : ''} disabled:opacity-50`}
+                                  className={`g-tog !h-6 ${p.enabled ? 'on' : ''} disabled:opacity-50`}
                                 >
-                                  <span className="g-tog-knob" />
+                                  <span className="g-tog-knob !top-1" />
                                 </button>
                               </div>
                             </div>
@@ -2392,7 +2392,7 @@ export const PluginsScreen: React.FC = () => {
                         </div>
                       )}
                       <div className="flex items-center gap-1.5">
-                        <div className="flex-1 h-8 px-2.5 rounded-lg bg-[var(--g-glass-card)] border g-rule-2 flex items-center gap-1.5">
+                        <div className="flex-1 h-8 px-2.5 r-xs bg-[var(--g-glass-card)] border g-rule-2 flex items-center gap-1.5">
                           <IconSearch className="w-3.5 h-3.5 g-ink-3 shrink-0" />
                           <input
                             type="text"
@@ -2407,7 +2407,7 @@ export const PluginsScreen: React.FC = () => {
                             </button>
                           )}
                         </div>
-                        <div className="flex items-center gap-0.5 p-0.5 rounded-lg g-card border g-rule text-[10.5px] font-mono shrink-0">
+                        <div className="flex items-center gap-0.5 p-0.5 r-xs g-card border g-rule text-[10.5px] font-mono shrink-0">
                           {(['all', 'plugin', 'skill'] as const).map((k) => (
                             <button
                               key={k}
@@ -3150,7 +3150,7 @@ export const PluginsScreen: React.FC = () => {
                     key={k}
                     type="button"
                     onClick={() => setCustomKind(k)}
-                    className={`h-7 px-2.5 rounded-lg text-[11px] font-mono border shrink-0 ${
+                    className={`h-7 px-2.5 r-xs text-[11px] font-mono border shrink-0 ${
                       customKind === k
                         ? 'border-[var(--g-cyan-ring)] bg-[var(--g-cyan-soft)] g-cyan font-semibold'
                         : 'border-[var(--g-rule)] g-ink-2'
@@ -4115,7 +4115,7 @@ export const PluginsScreen: React.FC = () => {
           <form
             onSubmit={(e) => void handleSaveVariables(e)}
             onClick={(e) => e.stopPropagation()}
-            className="g-sheet border g-rule-2 rounded-[14px] p-4 w-full max-w-md space-y-3"
+            className="g-sheet border g-rule-2 r-sm p-4 w-full max-w-md space-y-3"
           >
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-2">
@@ -4176,7 +4176,7 @@ export const PluginsScreen: React.FC = () => {
           <form
             onSubmit={(e) => void handleMigrateAgentSettings(e)}
             onClick={(e) => e.stopPropagation()}
-            className="g-sheet border g-rule-2 rounded-[14px] p-4 w-full max-w-md space-y-3"
+            className="g-sheet border g-rule-2 r-sm p-4 w-full max-w-md space-y-3"
           >
             <div className="flex items-center justify-between">
               <span className="text-[14px] font-semibold g-ink-1">跨工具 Agent 配置迁移向导</span>
@@ -4205,7 +4205,7 @@ export const PluginsScreen: React.FC = () => {
                   key={src}
                   type="button"
                   onClick={() => setMigrateSource(src)}
-                  className={`p-2.5 rounded-lg border text-left text-[11.5px] font-mono transition ${
+                  className={`p-2.5 r-xs border text-left text-[11.5px] font-mono transition ${
                     migrateSource === src
                       ? 'border-[var(--g-cyan-ring)] bg-[var(--g-cyan-soft)] g-cyan font-semibold'
                       : 'border-[var(--g-rule)] g-card g-ink-2'
@@ -4246,7 +4246,7 @@ export const PluginsScreen: React.FC = () => {
           <form
             onSubmit={(e) => void handleCreatePlugin(e)}
             onClick={(e) => e.stopPropagation()}
-            className="g-sheet border g-rule-2 rounded-[14px] p-4 w-full max-w-md space-y-3"
+            className="g-sheet border g-rule-2 r-sm p-4 w-full max-w-md space-y-3"
           >
             <div className="flex items-center justify-between">
               <span className="text-[14px] font-semibold g-ink-1">创建新插件脚手架 (Agent Plugins 1.1)</span>
@@ -4325,7 +4325,7 @@ export const PluginsScreen: React.FC = () => {
           <form
             onSubmit={(e) => void handleLinkMarketplace(e)}
             onClick={(e) => e.stopPropagation()}
-            className="g-sheet border g-rule-2 rounded-[14px] p-4 w-full max-w-md space-y-3"
+            className="g-sheet border g-rule-2 r-sm p-4 w-full max-w-md space-y-3"
           >
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-1.5">
@@ -4378,7 +4378,7 @@ export const PluginsScreen: React.FC = () => {
           <form
             onSubmit={(e) => void handleSaveCustom(e)}
             onClick={(e) => e.stopPropagation()}
-            className="g-sheet border g-rule-2 rounded-[14px] p-4 w-full max-w-lg space-y-2.5 max-h-[85dvh] overflow-y-auto phone-scroll"
+            className="g-sheet border g-rule-2 r-sm p-4 w-full max-w-lg space-y-2.5 max-h-[85dvh] overflow-y-auto phone-scroll"
           >
             <div className="flex items-center justify-between">
               <span className="text-[14px] font-semibold g-ink-1">
@@ -4554,7 +4554,7 @@ export const PluginsScreen: React.FC = () => {
               readOnly={customReadOnly}
               onChange={(e) => setCustomContent(e.target.value)}
               placeholder="Markdown / 系统提示词正文..."
-              className="w-full p-2.5 rounded-lg bg-[var(--g-glass-card)] border g-rule-2 text-[12px] font-mono g-ink-1 resize-none"
+              className="w-full p-2.5 r-xs bg-[var(--g-glass-card)] border g-rule-2 text-[12px] font-mono g-ink-1 resize-none"
             />
             <div className="flex justify-end gap-2">
               <button type="button" onClick={() => setCustomEditOpen(false)} className="g-ghost h-8 px-3 text-[12px]">
@@ -4580,7 +4580,7 @@ export const PluginsScreen: React.FC = () => {
           <form
             onSubmit={(e) => void handleSaveHook(e)}
             onClick={(e) => e.stopPropagation()}
-            className="g-sheet border g-rule-2 rounded-[14px] p-4 w-full max-w-md space-y-2.5"
+            className="g-sheet border g-rule-2 r-sm p-4 w-full max-w-md space-y-2.5"
           >
             <div className="flex items-center justify-between">
               <span className="text-[14px] font-semibold g-ink-1">
@@ -4668,7 +4668,7 @@ export const PluginsScreen: React.FC = () => {
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="g-sheet border g-rule-2 rounded-[14px] p-4 w-full max-w-lg space-y-3"
+            className="g-sheet border g-rule-2 r-sm p-4 w-full max-w-lg space-y-3"
           >
             <div className="flex items-center justify-between">
               <span className="text-[13px] font-mono font-semibold g-ink-1 truncate">
@@ -4687,7 +4687,7 @@ export const PluginsScreen: React.FC = () => {
               value={companionModal.content}
               readOnly={companionModal.readOnly}
               onChange={(e) => setCompanionModal({ ...companionModal, content: e.target.value })}
-              className="w-full p-2.5 rounded-lg bg-[var(--g-glass-card)] border g-rule-2 text-[11.5px] font-mono g-ink-1 resize-none"
+              className="w-full p-2.5 r-xs bg-[var(--g-glass-card)] border g-rule-2 text-[11.5px] font-mono g-ink-1 resize-none"
             />
             <div className="flex justify-end gap-2">
               <button type="button" onClick={() => setCompanionModal(null)} className="g-ghost h-8 px-3 text-[12px]">
@@ -4716,7 +4716,7 @@ export const PluginsScreen: React.FC = () => {
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="g-sheet border g-rule-2 rounded-[14px] p-4 w-full max-w-lg space-y-3 max-h-[80dvh] flex flex-col"
+            className="g-sheet border g-rule-2 r-sm p-4 w-full max-w-lg space-y-3 max-h-[80dvh] flex flex-col"
           >
             <div className="flex items-center justify-between gap-2">
               <span className="text-[12.5px] font-mono font-semibold g-cyan truncate">

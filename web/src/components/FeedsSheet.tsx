@@ -311,7 +311,7 @@ export const FeedsSheet: React.FC = () => {
               aria-label="筛选收件箱主机"
               value={hostFilterId}
               onChange={(e) => setHostFilterId(e.target.value)}
-              className="ml-auto h-6 px-1.5 rounded bg-[var(--g-glass-card)] border g-rule text-[10.5px] font-mono g-ink-1 shrink-0"
+              className="ml-auto h-7 px-1.5 rounded bg-[var(--g-glass-card)] border g-rule text-[11.5px] font-mono g-ink-1 shrink-0"
             >
               <option value="all">全部主机</option>
               {hosts.map((h) => (
@@ -614,7 +614,7 @@ export const FeedsSheet: React.FC = () => {
                         setOverlay(null);
                         void selectSession(item.sessionId, true);
                       }}
-                      className="g-card min-h-[34px] px-3 r-xs text-[11.5px] font-mono g-ink-2 shrink-0"
+                      className="g-card h-7 px-3 r-xs text-[11.5px] font-mono g-ink-2 shrink-0"
                     >
                       进入 →
                     </button>

@@ -58,7 +58,7 @@ export const ShortcutsModal: React.FC = () => {
         aria-modal="true"
         aria-label="键盘快捷键一览"
         tabIndex={-1}
-        className="g-sheet border g-rule-2 rounded-[14px] p-4 w-full max-w-md space-y-3 anim-sheet max-h-[82dvh] flex flex-col outline-none"
+        className="g-sheet border g-rule-2 r-sm p-4 w-full max-w-md space-y-3 anim-sheet max-h-[82dvh] flex flex-col outline-none"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-center justify-between gap-2 pb-2 border-b g-rule shrink-0">

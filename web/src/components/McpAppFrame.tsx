@@ -1109,7 +1109,7 @@ export function McpAppFrame(props: McpAppFrameProps) {
       data-testid={props.testId || (showChrome ? 'mcp-app-slot' : 'mcp-app-frame')}
       className={`${
         displayMode === 'fullscreen'
-          ? 'fixed inset-3 z-50 g-sheet border g-rule-2 rounded-xl shadow-2xl flex flex-col overflow-hidden'
+          ? 'fixed inset-3 z-50 g-sheet border g-rule-2 r-sm shadow-2xl flex flex-col overflow-hidden'
           : isFullHeightSurface
             ? 'flex flex-col flex-1 min-h-0 w-full overflow-hidden'
             : `my-2 w-full overflow-hidden r-sm ${prefersBorder ? 'g-card border g-rule-2' : ''}`

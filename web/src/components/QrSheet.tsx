@@ -414,11 +414,12 @@ export const QrSheet: React.FC<{ forceModal?: boolean }> = ({ forceModal = false
                 key={k}
                 type="button"
                 onClick={() => setTab(k)}
-                className={`py-1.5 text-center r-xs transition ${
-                  tab === k ? 'g-card-2 font-medium g-cyan border-b border-[var(--g-cyan)]' : 'g-ink-3'
+                className={`relative h-8 whitespace-nowrap text-center r-xs transition ${
+                  tab === k ? 'g-card-2 font-medium g-cyan' : 'g-ink-3'
                 }`}
               >
                 {lbl}
+                {tab === k && <span className="g-tab-glow" />}
               </button>
             ))}
           </div>
@@ -429,7 +430,7 @@ export const QrSheet: React.FC<{ forceModal?: boolean }> = ({ forceModal = false
             <>
               <div
                 className="g-qr-grid r-md relative h-56 border g-rule-2 flex flex-col items-center justify-center overflow-hidden"
-                style={{ background: 'radial-gradient(circle at 50% 45%, var(--g-cyan-soft), rgba(10,12,15,0.95) 72%)' }}
+                style={{ backgroundColor: 'var(--g-glass-card-2)' }}
               >
                 <video
                   ref={videoRef}
@@ -479,7 +480,9 @@ export const QrSheet: React.FC<{ forceModal?: boolean }> = ({ forceModal = false
                   </div>
                 </div>
 
-                <div className="text-[11px] text-slate-200/90 mt-2.5 px-3 text-center relative z-10 bg-black/45 py-0.5 r-xs">
+                <div className={`text-[11px] mt-2.5 px-3 text-center relative z-10 py-0.5 r-xs ${
+                  cameraState === 'active' ? 'text-white bg-black/65' : 'g-ink-1 g-card'
+                }`}>
                   {connecting
                     ? '识别成功，正在自动配对并连接...'
                     : cameraState === 'error'

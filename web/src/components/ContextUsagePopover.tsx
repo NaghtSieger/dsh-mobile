@@ -105,7 +105,7 @@ export const ContextUsagePopover: React.FC<ContextUsagePopoverProps> = ({
           onClick={() => setOpen(!open)}
           aria-label="上下文用量详情"
           title="上下文窗口与 Token 用量 (/context)"
-          className="g-ghost min-h-[34px] px-2 rounded-full flex items-center gap-1 text-[10.5px] font-mono tabular-nums g-ink-2 shrink-0"
+          className="g-ghost h-6 px-1.5 rounded-full flex items-center gap-1 text-[10.5px] font-mono tabular-nums g-ink-2 shrink-0"
         >
           <span
             className="w-2.5 h-2.5 rounded-full border-2 shrink-0"
@@ -133,7 +133,7 @@ export const ContextUsagePopover: React.FC<ContextUsagePopoverProps> = ({
             role="dialog"
             aria-modal="true"
             aria-label="上下文窗口用量"
-            className="g-sheet border g-rule-2 rounded-[14px] p-4 w-full max-w-xs max-h-[85dvh] overflow-y-auto space-y-3 anim-sheet"
+            className="g-sheet border g-rule-2 r-sm p-4 w-full max-w-xs max-h-[85dvh] overflow-y-auto space-y-3 anim-sheet"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-center justify-between gap-2">
@@ -145,7 +145,7 @@ export const ContextUsagePopover: React.FC<ContextUsagePopoverProps> = ({
                 type="button"
                 aria-label="关闭上下文用量面板"
                 onClick={() => setOpen(false)}
-                className="g-ghost min-w-[34px] min-h-[34px] flex items-center justify-center g-ink-3"
+                className="g-ghost w-7 h-7 flex items-center justify-center g-ink-3"
               >
                 <IconClose className="w-3.5 h-3.5" />
               </button>

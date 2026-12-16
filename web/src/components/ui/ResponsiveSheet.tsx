@@ -34,8 +34,7 @@ export interface ResponsiveSheetProps {
 /* -------------------------------------------------------------------------
    Module-level open-sheet stack + body scroll lock
    - Escape only closes the topmost open sheet.
-   - Inner modals that call preventDefault() (React or native) win; the sheet
-     waits until the event has fully dispatched (microtask) before acting.
+   - Capture before App's window bubble listener can dismiss the drawer.
    - Background scroll is locked while any sheet is open and restored after
      the last one closes.
    ------------------------------------------------------------------------- */
@@ -69,32 +68,29 @@ function unlockBodyScroll() {
   }
 }
 
+export function hasOpenSheet() {
+  return sheetStack.length > 0;
+}
+
 function handleGlobalKeyDown(e: KeyboardEvent) {
-  if (e.key !== 'Escape' || e.defaultPrevented) return;
-  const seenTop = sheetStack[sheetStack.length - 1];
-  if (!seenTop) return;
-  // Defer until the whole event has finished dispatching so inner modal
-  // listeners (React or native) get a chance to call preventDefault().
-  queueMicrotask(() => {
-    if (e.defaultPrevented) return;
-    const top = sheetStack[sheetStack.length - 1];
-    if (!top || top.id !== seenTop.id) return;
-    if (!top.closeOnEscape) return;
-    e.preventDefault();
-    top.onClose();
-  });
+  if (e.key !== 'Escape' || e.defaultPrevented || e.isComposing) return;
+  const top = sheetStack[sheetStack.length - 1];
+  if (!top) return;
+  e.preventDefault();
+  e.stopImmediatePropagation();
+  if (top.closeOnEscape) top.onClose();
 }
 
 function ensureGlobalKeyHandler() {
   if (typeof window === 'undefined' || globalKeyHandlerInstalled) return;
-  window.addEventListener('keydown', handleGlobalKeyDown);
+  window.addEventListener('keydown', handleGlobalKeyDown, true);
   globalKeyHandlerInstalled = true;
 }
 
 function removeGlobalKeyHandlerIfIdle() {
   if (typeof window === 'undefined' || !globalKeyHandlerInstalled) return;
   if (sheetStack.length > 0) return;
-  window.removeEventListener('keydown', handleGlobalKeyDown);
+  window.removeEventListener('keydown', handleGlobalKeyDown, true);
   globalKeyHandlerInstalled = false;
 }
 

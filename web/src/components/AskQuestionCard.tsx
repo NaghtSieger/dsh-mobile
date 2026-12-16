@@ -406,14 +406,14 @@ export const AskQuestionCard: React.FC<AskQuestionCardProps> = ({ question, host
                     : '输入你的回答...'
               }
               aria-label="自定义补充回答"
-              className="flex-1 h-8 px-2.5 rounded-lg bg-[var(--g-glass-card)] border g-rule-2 text-[12.5px] g-ink-1 outline-none focus:border-[var(--g-cyan-ring)]"
+              className="flex-1 h-8 px-2.5 r-sm bg-[var(--g-glass-card)] border g-rule-2 text-[12.5px] g-ink-1 outline-none focus:border-[var(--g-cyan-ring)]"
             />
             <button
               type="button"
               onClick={() => void handleToggleMic()}
               aria-label="语音输入回答"
               title="语音听写"
-              className={`g-ghost w-8 h-8 rounded-lg flex items-center justify-center shrink-0 ${
+              className={`g-ghost w-8 h-8 r-sm flex items-center justify-center shrink-0 ${
                 recording ? 'text-rose-400 animate-pulse' : 'g-ink-3'
               }`}
             >
