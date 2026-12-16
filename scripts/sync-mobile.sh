@@ -11,7 +11,7 @@ BUILD_SIM=0
 
 usage() {
   cat <<'EOF'
-DSH Mobile — Capacitor 原生壳同步工具 (iOS SPM / Android)
+ENDLINK — Capacitor 原生壳同步工具 (iOS SPM / Android)
 
 用法:
   ./scripts/sync-mobile.sh [选项]
@@ -69,14 +69,14 @@ fi
 
 sync_ios() {
   if [[ ! -d "${PROJECT_DIR}/ios" ]]; then
-    echo "[DSH Mobile] 2/3 初始化 iOS Capacitor 工程 (Swift Package Manager，无需 CocoaPods)..."
-    npx cap add ios --packagemanager SPM
+    echo "[ENDLINK] 错误：未找到受追踪的 ios/ 原生工程目录（请用 git checkout -- ios 恢复，避免生成无自定义插件的空壳）。" >&2
+    exit 1
   fi
-  echo "[DSH Mobile] 3/3 同步 web/dist 与插件至 ios/..."
+  echo "[ENDLINK] 3/3 同步 web/dist 与插件至 ios/..."
   npx cap sync ios
 
   if [[ "${BUILD_SIM}" -eq 1 ]]; then
-    echo "[DSH Mobile] 验证 iOS Simulator 编译..."
+    echo "[ENDLINK] 验证 iOS Simulator 编译..."
     xcodebuild \
       -project "${PROJECT_DIR}/ios/App/App.xcodeproj" \
       -scheme App \

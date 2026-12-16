@@ -35,9 +35,10 @@ function normalizeQuestionOption(opt: AskQuestionOption | string, idx: number): 
 } {
   const rawObj: AskQuestionOption =
     typeof opt === 'string' ? { id: opt, label: opt } : { id: opt.id || String(idx), label: opt.label || opt.id || `Option ${idx + 1}`, description: opt.description, recommended: opt.recommended };
-  const recMatch = rawObj.label.match(/^\s*\(Recommended\)\s*(.*)$/i);
+  const recTagRe = /[（(]\s*(?:recommended|推荐)\s*[）)]/i;
+  const recMatch = rawObj.label.match(recTagRe);
   const isRecommended = Boolean(rawObj.recommended || recMatch);
-  const cleanLabel = (recMatch && recMatch[1] ? recMatch[1] : rawObj.label).trim() || rawObj.label;
+  const cleanLabel = (recMatch ? rawObj.label.replace(recTagRe, ' ').replace(/\s+/g, ' ') : rawObj.label).trim() || rawObj.label;
   return {
     ...rawObj,
     cleanLabel,
@@ -337,7 +338,7 @@ export const AskQuestionCard: React.FC<AskQuestionCardProps> = ({ question, host
                 }`}
               >
                 <span
-                  className={`w-4 h-4 mt-0.5 rounded-${currentStep.multiple ? 'xs' : 'full'} border flex items-center justify-center shrink-0 ${
+                  className={`w-4 h-4 mt-0.5 ${currentStep.multiple ? 'rounded-[3px]' : 'rounded-full'} border flex items-center justify-center shrink-0 ${
                     on
                       ? 'border-[var(--g-cyan)] bg-[var(--g-cyan)] text-[var(--g-cyan-ink)]'
                       : 'border-[var(--g-rule-2)]'
@@ -375,7 +376,7 @@ export const AskQuestionCard: React.FC<AskQuestionCardProps> = ({ question, host
               }`}
             >
               <span
-                className={`w-4 h-4 rounded-${currentStep.multiple ? 'xs' : 'full'} border flex items-center justify-center shrink-0 ${
+                className={`w-4 h-4 ${currentStep.multiple ? 'rounded-[3px]' : 'rounded-full'} border flex items-center justify-center shrink-0 ${
                   currentDraft.otherSelected
                     ? 'border-[var(--g-cyan)] bg-[var(--g-cyan)] text-[var(--g-cyan-ink)]'
                     : 'border-[var(--g-rule-2)]'

@@ -360,7 +360,30 @@ export const CarouselBlock: React.FC<{
 
   return (
     <div
+      role="region"
+      aria-roledescription="carousel"
+      aria-label={`幻灯片轮播 ${safeIdx + 1} / ${count}`}
+      tabIndex={0}
       className="my-2.5 r-sm border g-rule-2 g-card overflow-hidden"
+      onKeyDown={(e) => {
+        const target = e.target as HTMLElement | null;
+        if (
+          target &&
+          (target.tagName === 'INPUT' ||
+            target.tagName === 'TEXTAREA' ||
+            target.tagName === 'SELECT' ||
+            target.isContentEditable)
+        ) {
+          return;
+        }
+        if (e.key === 'ArrowLeft') {
+          e.preventDefault();
+          setIdx((i) => Math.max(0, Math.min(count - 1, i) - 1));
+        } else if (e.key === 'ArrowRight') {
+          e.preventDefault();
+          setIdx((i) => Math.min(count - 1, Math.min(count - 1, i) + 1));
+        }
+      }}
       onTouchStart={(e) => {
         swipeStartX.current = e.touches[0]?.clientX ?? null;
       }}
@@ -490,6 +513,13 @@ function buildSemanticGenUiTokensCss(isLight: boolean): string {
 
 function injectAgentEmbedBridge(rawHtml: string, isLight: boolean, frameId: string): string {
   const css = buildSemanticGenUiTokensCss(isLight);
+  const cspMeta =
+    `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; ` +
+    `script-src 'unsafe-inline' 'unsafe-eval' blob: data: https://www.gstatic.com; ` +
+    `style-src 'unsafe-inline' blob: data: https://www.gstatic.com; ` +
+    `img-src data: blob: https:; font-src data: blob: https://www.gstatic.com; ` +
+    `media-src data: blob:; connect-src 'none'; frame-src 'none'; object-src 'none'; base-uri 'none';" />`;
+  const hasServerCsp = /http-equiv=["']Content-Security-Policy["']/i.test(rawHtml);
   const bridgeScript = `<script>
 (function(){
   var FID = ${JSON.stringify(frameId)};
@@ -498,7 +528,7 @@ function injectAgentEmbedBridge(rawHtml: string, isLight: boolean, frameId: stri
       document.documentElement ? document.documentElement.scrollHeight : 0,
       document.body ? document.body.scrollHeight : 0
     );
-    if (h > 0) parent.postMessage({ type: 'agy-agent-embed-resize', frameId: FID, height: h }, '*');
+    if (h > 0) parent.postMessage({ type: 'endlink-agent-embed-resize', frameId: FID, height: h }, '*');
   }
   window.addEventListener('load', reportHeight);
   if (typeof ResizeObserver !== 'undefined') {
@@ -508,15 +538,16 @@ function injectAgentEmbedBridge(rawHtml: string, isLight: boolean, frameId: stri
     var d = ev.data;
     if (!d || d.type !== 'themechange') return;
     if (d.css) {
-      var st = document.getElementById('agy-theme-vars');
+      var st = document.getElementById('endlink-agent-embed-theme-vars') || document.getElementById('agy-theme-vars');
       if (st) st.textContent = d.css;
     }
-    window.dispatchEvent(new CustomEvent('agy:themechange', { detail: { theme: d.theme } }));
+    try { window.dispatchEvent(new CustomEvent('endlink-agent-embed-themechange', { detail: { theme: d.theme } })); } catch(e){}
+    try { window.dispatchEvent(new CustomEvent('agy:themechange', { detail: { theme: d.theme } })); } catch(e){}
   });
   setTimeout(reportHeight, 80);
 })();
 </script>`;
-  const headPayload = `<style id="agy-theme-vars">${css}</style>${bridgeScript}`;
+  const headPayload = `${hasServerCsp ? '' : cspMeta}<style id="endlink-agent-embed-theme-vars">${css}</style>${bridgeScript}`;
   if (/<head\b[^>]*>/i.test(rawHtml)) {
     return rawHtml.replace(/<head\b[^>]*>/i, (m) => `${m}${headPayload}`);
   }
@@ -524,6 +555,29 @@ function injectAgentEmbedBridge(rawHtml: string, isLight: boolean, frameId: stri
     return rawHtml.replace(/<html\b[^>]*>/i, (m) => `${m}<head>${headPayload}</head>`);
   }
   return `<!doctype html><html><head><meta charset="utf-8">${headPayload}</head><body>${rawHtml}</body></html>`;
+}
+
+function buildEmbedArtifactCandidates(rawPath: string, rawSessionId?: string): string[] {
+  const clean = rawPath.replace(/\\/g, '/');
+  const segments = clean.split('/').filter(Boolean);
+  const candidates: string[] = [];
+  const push = (value: string) => {
+    const norm = value.replace(/^\/+/, '').replace(/\/+/g, '/');
+    if (!norm || candidates.includes(norm)) return;
+    candidates.push(norm);
+  };
+  if (!clean.startsWith('/')) push(clean);
+  if (rawSessionId) {
+    const marker = `/${rawSessionId}/`;
+    const idx = clean.lastIndexOf(marker);
+    if (idx >= 0) push(clean.slice(idx + marker.length));
+  }
+  const maxSuffix = Math.min(segments.length, 5);
+  for (let take = maxSuffix; take >= 2; take -= 1) {
+    push(segments.slice(-take).join('/'));
+  }
+  push(segments[segments.length - 1] || '');
+  return candidates;
 }
 
 /** Opaque sandboxed <agent-embed> host (VER-03: allow-scripts allow-forms ONLY, NO allow-same-origin, NO master token) */
@@ -586,15 +640,19 @@ export const AgentEmbedFrame: React.FC<{
           // fallback to session artifact or media endpoint with short-lived ticket
         }
         if (activeSession) {
-          const baseName = cleanFilePath.split('/').pop() || cleanFilePath;
-          try {
-            const artRes = await api.readSessionArtifact(activeSession.id, baseName);
-            if (artRes.content && !cancelled) {
-              setRawHtml(artRes.content);
-              return;
+          // Preserve nested artifact directories: try the full path / session-relative suffix first,
+          // then progressively shorter suffixes, and finally the basename.
+          const candidates = buildEmbedArtifactCandidates(cleanFilePath, activeSession.rawId);
+          for (const candidate of candidates) {
+            try {
+              const artRes = await api.readSessionArtifact(activeSession.id, candidate);
+              if (artRes.content && !cancelled) {
+                setRawHtml(artRes.content);
+                return;
+              }
+            } catch {
+              // try the next candidate
             }
-          } catch {
-            // fallback to media ticket
           }
         }
         const ticket = await api.ensureShortLivedTicket('media');
@@ -619,7 +677,11 @@ export const AgentEmbedFrame: React.FC<{
   useEffect(() => {
     const onMessage = (ev: MessageEvent) => {
       const data = ev.data as { type?: string; frameId?: string; height?: number } | null;
-      if (data?.type === 'agy-agent-embed-resize' && data.frameId === frameId && typeof data.height === 'number') {
+      if (
+        (data?.type === 'endlink-agent-embed-resize' || data?.type === 'agy-agent-embed-resize') &&
+        data.frameId === frameId &&
+        typeof data.height === 'number'
+      ) {
         setMeasuredHeight(Math.max(140, Math.ceil(data.height) + 8));
       }
     };

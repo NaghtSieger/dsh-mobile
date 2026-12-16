@@ -21,6 +21,22 @@ const HOST_KIND_LABELS: Record<HostKind, string> = {
   ssh: 'SSH 宿主',
 };
 
+const PLATFORM_LABELS: Record<string, string> = {
+  darwin: 'macOS',
+  linux: 'Linux',
+};
+
+const DSH_AUTH_STATE_LABELS: Record<string, string> = {
+  ready: '已就绪',
+  token_required: '需要 Token',
+  cookie_expired: 'Cookie 已过期',
+  relay_unpaired: 'Relay 未配对',
+  auth_required: '需要认证',
+  offline: '离线',
+  unknown: '未知',
+  error: '异常',
+};
+
 export const HostsSheet: React.FC = () => {
   const {
     hosts,
@@ -44,6 +60,7 @@ export const HostsSheet: React.FC = () => {
   const [pairInput, setPairInput] = useState('');
   const [pairName, setPairName] = useState('');
   const [pairing, setPairing] = useState(false);
+  const [pairError, setPairError] = useState('');
 
   // Host Form Fields
   const [name, setName] = useState('');
@@ -58,9 +75,13 @@ export const HostsSheet: React.FC = () => {
   const [sshUser, setSshUser] = useState('');
   const [sshPort, setSshPort] = useState('');
   const [sshIdentityFile, setSshIdentityFile] = useState('');
+  const [peerHostId, setPeerHostId] = useState('');
+  const [spkiPin, setSpkiPin] = useState('');
+  const [remoteHome, setRemoteHome] = useState('');
   const [workspaces, setWorkspaces] = useState<string[]>([]);
   const [workspaceInput, setWorkspaceInput] = useState('');
   const [saving, setSaving] = useState(false);
+  const [formError, setFormError] = useState('');
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
 
   const [sshConfigHosts, setSshConfigHosts] = useState<SshConfigHostEntry[]>([]);
@@ -83,15 +104,22 @@ export const HostsSheet: React.FC = () => {
     e.preventDefault();
     if (!pairInput.trim()) return;
     setPairing(true);
+    setPairError('');
     try {
       const res = await pairDshHost({
         input: pairInput.trim(),
         ...(pairName.trim() ? { name: pairName.trim() } : {}),
       });
-      if (res) {
+      if (res?.ok) {
         setPairInput('');
         setPairName('');
+      } else {
+        setPairError(
+          res?.state?.lastError || '配对失败，请检查链接是否过期或目标 DSH 宿主是否在线',
+        );
       }
+    } catch (err) {
+      setPairError(err instanceof Error ? err.message : '配对失败，请检查链接与服务端状态');
     } finally {
       setPairing(false);
     }
@@ -111,8 +139,12 @@ export const HostsSheet: React.FC = () => {
     setSshUser('');
     setSshPort('');
     setSshIdentityFile('');
+    setPeerHostId('');
+    setSpkiPin('');
+    setRemoteHome('');
     setWorkspaces([]);
     setWorkspaceInput('');
+    setFormError('');
     setFormOpen(true);
   };
 
@@ -130,17 +162,23 @@ export const HostsSheet: React.FC = () => {
     setSshUser(h.sshUser || '');
     setSshPort(h.sshPort ? String(h.sshPort) : '');
     setSshIdentityFile(h.sshIdentityFile || '');
+    setPeerHostId(h.peerHostId || '');
+    setSpkiPin(h.spkiPin || '');
+    setRemoteHome(h.remoteHome || '');
     setWorkspaces(h.defaultWorkspaces || []);
     setWorkspaceInput('');
+    setFormError('');
     setFormOpen(true);
   };
 
   const applySshConfigEntry = (entry: SshConfigHostEntry) => {
     setName((curr) => curr || entry.alias);
     setSshHost(entry.alias);
-    if (entry.user) setSshUser(entry.user);
-    if (entry.port) setSshPort(String(entry.port));
-    if (entry.identityFile) setSshIdentityFile(entry.identityFile);
+    // Clear stale SSH fields when switching to a new ~/.ssh/config entry
+    setSshUser(entry.user || '');
+    setSshPort(entry.port ? String(entry.port) : '');
+    setSshIdentityFile(entry.identityFile || '');
+    setFallbackSshHost('');
   };
 
   const addWorkspaceChip = () => {
@@ -154,11 +192,31 @@ export const HostsSheet: React.FC = () => {
 
   const handleSaveHost = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!name.trim()) return;
+    const portRaw = sshPort.trim();
+    const portNum = portRaw ? Number.parseInt(portRaw, 10) : undefined;
+    let validationError = '';
+    if (!name.trim()) {
+      validationError = '请输入宿主显示名称';
+    } else if (
+      (kind === 'dsh-direct' || kind === 'dsh-relay' || kind === 'dsh-peer' || kind === 'ssh-tunnel') &&
+      !dshUrl.trim()
+    ) {
+      validationError = '该宿主类型需要填写 DSH Base URL';
+    } else if (dshUrl.trim() && !/^https?:\/\//i.test(dshUrl.trim())) {
+      validationError = 'DSH Base URL 需以 http:// 或 https:// 开头';
+    } else if ((kind === 'ssh' || kind === 'ssh-tunnel') && !sshHost.trim()) {
+      validationError = 'SSH 宿主需要填写 SSH 主机别名或 user@host';
+    } else if (portRaw && (portNum === undefined || Number.isNaN(portNum) || portNum < 1 || portNum > 65535)) {
+      validationError = 'SSH 端口需为 1–65535 之间的整数';
+    }
+    if (validationError) {
+      setFormError(validationError);
+      return;
+    }
+    setFormError('');
     const pendingWs = workspaceInput.trim();
     const finalWorkspaces =
       pendingWs && !workspaces.includes(pendingWs) ? [...workspaces, pendingWs] : workspaces;
-    const portNum = sshPort.trim() ? Number.parseInt(sshPort.trim(), 10) : undefined;
 
     const patch: Partial<HostConfig> & { name: string } = {
       name: name.trim(),
@@ -174,6 +232,9 @@ export const HostsSheet: React.FC = () => {
       sshUser: sshUser.trim() || undefined,
       sshPort: portNum && !Number.isNaN(portNum) ? portNum : undefined,
       sshIdentityFile: sshIdentityFile.trim() || undefined,
+      peerHostId: peerHostId.trim() || undefined,
+      spkiPin: spkiPin.trim() || undefined,
+      remoteHome: remoteHome.trim() || undefined,
     };
 
     setSaving(true);
@@ -238,7 +299,7 @@ export const HostsSheet: React.FC = () => {
           <input
             value={pairInput}
             onChange={(e) => setPairInput(e.target.value)}
-            placeholder="http://127.0.0.1:4920/?token=... 或 dsh-peer://..."
+            placeholder="http://127.0.0.1:3080/?token=... 或 dsh-peer://... (配对入口 :58942)"
             className="flex-1 min-w-[200px] px-2.5 py-1.5 r-sm g-card text-[11.5px] font-mono g-ink-1 outline-none focus:border-[var(--g-cyan-ring)]"
           />
           <input
@@ -262,6 +323,9 @@ export const HostsSheet: React.FC = () => {
             扫码接入
           </button>
         </div>
+        {pairError && (
+          <div className="text-[10.5px] font-mono text-rose-400 break-words">{pairError}</div>
+        )}
       </form>
 
       <div className="overflow-y-auto phone-scroll divide-y divide-[var(--g-rule)]">
@@ -295,9 +359,12 @@ export const HostsSheet: React.FC = () => {
                     <span className="text-[10px] font-mono g-ink-4 tabular-nums">{hostSessionCount} 会话</span>
                   </div>
                   <div className="text-[11px] font-mono g-ink-3 truncate">
-                    {h.dshUrl || h.sshHost || '本地自动发现'} · {h.platform}
+                    {h.dshUrl || h.sshHost || '本地自动发现'} · {PLATFORM_LABELS[h.platform] || h.platform}
                     {st?.harnessVersion ? ` · DSH ${st.harnessVersion}` : ''}
-                    {st?.dshAuthState && st.dshAuthState !== 'ready' ? ` · AUTH:${st.dshAuthState}` : ''}
+                    {st?.dshAuthState && st.dshAuthState !== 'ready'
+                      ? ` · 认证:${DSH_AUTH_STATE_LABELS[st.dshAuthState] || st.dshAuthState}`
+                      : ''}
+                    {st && !st.muxConnected ? ' · MUX 未连接' : ''}
                   </div>
                   {st?.lastError && (
                     <div className="text-[10.5px] font-mono text-rose-400 truncate mt-0.5">{st.lastError}</div>
@@ -435,7 +502,7 @@ export const HostsSheet: React.FC = () => {
             <input
               value={dshUrl}
               onChange={(e) => setDshUrl(e.target.value)}
-              placeholder="DSH Base URL (如 http://127.0.0.1:4920 或 https://host.ts.net)"
+              placeholder="DSH Base URL (如 http://127.0.0.1:3080 或 https://<host>.ts.net:58942)"
               className="w-full px-2.5 py-1.5 r-sm g-card text-[12px] font-mono g-ink-1 outline-none focus:border-[var(--g-cyan-ring)]"
             />
 
@@ -460,6 +527,23 @@ export const HostsSheet: React.FC = () => {
                 className="px-2.5 py-1.5 r-sm g-card text-[11.5px] font-mono g-ink-1 outline-none"
               />
             </div>
+
+            {(kind === 'dsh-peer' || kind === 'dsh-relay') && (
+              <div className="grid grid-cols-2 gap-2">
+                <input
+                  value={peerHostId}
+                  onChange={(e) => setPeerHostId(e.target.value)}
+                  placeholder="Peer Host ID (DSH PeerMesh, 可选)"
+                  className="px-2.5 py-1.5 r-sm g-card text-[11.5px] font-mono g-ink-1 outline-none"
+                />
+                <input
+                  value={spkiPin}
+                  onChange={(e) => setSpkiPin(e.target.value)}
+                  placeholder="SPKI SHA-256 Pin (Relay, 可选)"
+                  className="px-2.5 py-1.5 r-sm g-card text-[11.5px] font-mono g-ink-1 outline-none"
+                />
+              </div>
+            )}
 
             {(kind === 'ssh' || kind === 'ssh-tunnel' || sshHost) && (
               <>
@@ -489,6 +573,20 @@ export const HostsSheet: React.FC = () => {
                     value={sshPort}
                     onChange={(e) => setSshPort(e.target.value)}
                     placeholder="Port (22)"
+                    className="px-2 py-1.5 r-sm g-card text-[11.5px] font-mono g-ink-1 outline-none"
+                  />
+                </div>
+                <div className="grid grid-cols-2 gap-2">
+                  <input
+                    value={sshIdentityFile}
+                    onChange={(e) => setSshIdentityFile(e.target.value)}
+                    placeholder="SSH Identity File (如 ~/.ssh/id_ed25519, 可选)"
+                    className="px-2 py-1.5 r-sm g-card text-[11.5px] font-mono g-ink-1 outline-none"
+                  />
+                  <input
+                    value={remoteHome}
+                    onChange={(e) => setRemoteHome(e.target.value)}
+                    placeholder="远端 Home 目录 (如 /home/user, 可选)"
                     className="px-2 py-1.5 r-sm g-card text-[11.5px] font-mono g-ink-1 outline-none"
                   />
                 </div>
@@ -539,6 +637,12 @@ export const HostsSheet: React.FC = () => {
               </div>
             </div>
 
+            {formError && (
+              <div className="px-2.5 py-1.5 r-sm text-[11px] font-mono text-rose-400 border border-[var(--g-red)] bg-[var(--g-red-soft)]">
+                {formError}
+              </div>
+            )}
+
             <div className="flex justify-end gap-2 pt-1">
               <button
                 type="button"
@@ -573,7 +677,7 @@ export const HostsSheet: React.FC = () => {
           className="g-cta flex-1 h-9 text-[12.5px] font-medium flex items-center justify-center gap-2"
         >
           <IconQr />
-          <span>切换 / 扫码连接 BFF</span>
+          <span>扫码配对 / 切换服务端</span>
         </button>
       </div>
     </ResponsiveSheet>
@@ -589,6 +693,18 @@ export const RestartConfirmDialog: React.FC = () => {
     setRestartHostId(null);
     setOverlay(screen === 'settings' ? null : 'hosts');
   };
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        setRestartHostId(null);
+        setOverlay(screen === 'settings' ? null : 'hosts');
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [screen, setOverlay, setRestartHostId]);
 
   const handleConfirm = async () => {
     if (!host) return;
@@ -608,6 +724,9 @@ export const RestartConfirmDialog: React.FC = () => {
       style={{ background: 'var(--g-backdrop)', backdropFilter: 'blur(6px)', WebkitBackdropFilter: 'blur(6px)' }}
     >
       <div
+        role="dialog"
+        aria-modal="true"
+        aria-label="重连 DSH 宿主确认"
         onClick={(e) => e.stopPropagation()}
         className="w-full max-w-sm g-sheet r-md border g-rule-2 overflow-hidden anim-sheet"
       >

@@ -49,12 +49,23 @@ const SYSTEM_IGNORED_PROCESSES = new Set([
 
 const remoteForbiddenPortsCache = new Map<string, { ports: Set<number>; fetchedAt: number }>();
 
+const COMMON_DSH_DAEMON_PORTS = [22, 3080, 47910, 58942] as const;
+const FORWARDED_AUTH_COOKIES = new Set([
+  'dsh_mobile_ticket',
+  'agy_mobile_ticket',
+  'agy_ticket',
+  'endlink_ticket',
+]);
+
 export function isValidUserLoopbackPort(port: number): boolean {
   return Number.isInteger(port) && port >= 1024 && port <= 65535;
 }
 
-function collectLocalDaemonPorts(_homeDir: string): Set<number> {
-  const forbidden = new Set<number>([22]);
+function collectLocalDaemonPorts(_homeDir: string, selfServerPort?: number): Set<number> {
+  const forbidden = new Set<number>(COMMON_DSH_DAEMON_PORTS);
+  if (typeof selfServerPort === 'number' && selfServerPort > 0) {
+    forbidden.add(selfServerPort);
+  }
   return forbidden;
 }
 
@@ -64,12 +75,8 @@ export async function getForbiddenHostPorts(
   localHomeDir = os.homedir(),
   selfServerPort?: number
 ): Promise<Set<number>> {
-  if (host.kind === 'local') {
-    const forbidden = collectLocalDaemonPorts(localHomeDir);
-    if (typeof selfServerPort === 'number' && selfServerPort > 0) {
-      forbidden.add(selfServerPort);
-    }
-    return forbidden;
+  if (executor.isLocalHost(host)) {
+    return collectLocalDaemonPorts(localHomeDir, selfServerPort);
   }
 
   const cached = remoteForbiddenPortsCache.get(host.id);
@@ -77,7 +84,7 @@ export async function getForbiddenHostPorts(
     return new Set(cached.ports);
   }
 
-  const ports = new Set<number>([22]);
+  const ports = new Set<number>(COMMON_DSH_DAEMON_PORTS);
   if (typeof host.sshPort === 'number' && host.sshPort > 0) {
     ports.add(host.sshPort);
   }
@@ -102,7 +109,7 @@ export function openHostLoopbackStream(
     return Promise.reject(Object.assign(new Error(`Invalid loopback port: ${port}`), { status: 400 }));
   }
 
-  if (host.kind === 'local') {
+  if (executor.isLocalHost(host)) {
     return new Promise<Duplex>((resolve, reject) => {
       const sock = net.connect({ host: '127.0.0.1', port });
       const onError = (err: Error) => {
@@ -402,12 +409,20 @@ export async function proxyLoopbackHttpRequest(opts: {
     ) {
       continue;
     }
+    if (lower.startsWith('x-dsh-')) {
+      continue;
+    }
     if (lower === 'cookie' && typeof v === 'string') {
-      // Strip agy_ticket cookie before sending to upstream dev server
+      // Strip all mobile auth cookies before sending to upstream dev server
       const filteredCookies = v
         .split(';')
         .map((c) => c.trim())
-        .filter((c) => c && !c.startsWith('agy_ticket='))
+        .filter((c) => {
+          if (!c) return false;
+          const eq = c.indexOf('=');
+          const name = (eq >= 0 ? c.slice(0, eq) : c).trim();
+          return !FORWARDED_AUTH_COOKIES.has(name);
+        })
         .join('; ');
       if (filteredCookies) forwardHeaders[k] = filteredCookies;
       continue;
@@ -463,7 +478,7 @@ export async function proxyLoopbackHttpRequest(opts: {
             pathPrefix: mountPrefix,
             ttlSec: 3600,
           });
-          const cookieVal = `agy_ticket=${encodeURIComponent(minted.ticket)}; Path=${mountPrefix}; HttpOnly; SameSite=Lax; Max-Age=3600`;
+          const cookieVal = `dsh_mobile_ticket=${encodeURIComponent(minted.ticket)}; Path=${mountPrefix}; HttpOnly; SameSite=Lax; Max-Age=3600`;
           const prevSetCookie = outHeaders['set-cookie'];
           if (Array.isArray(prevSetCookie)) {
             outHeaders['set-cookie'] = [...prevSetCookie, cookieVal];
@@ -569,6 +584,7 @@ export async function proxyLoopbackWsUpgrade(opts: {
     const v = req.rawHeaders[i + 1] ?? '';
     const lower = k.toLowerCase();
     if (lower === 'host' || lower === 'authorization' || lower === 'cookie') continue;
+    if (lower.startsWith('x-dsh-')) continue;
     if (lower === 'origin') {
       headerLines.push(`Origin: http://127.0.0.1:${port}`);
       continue;
@@ -671,7 +687,7 @@ async function discoverHostCdpPorts(
 const fs = require('fs');
 const path = require('path');
 const os = require('os');
-const home = ${host.kind === 'local' ? JSON.stringify(localHomeDir) : 'os.homedir()'};
+const home = ${executor.isLocalHost(host) ? JSON.stringify(localHomeDir) : 'os.homedir()'};
 const files = [
   path.join(home, '.dsh', 'browser-profile', 'DevToolsActivePort'),
   path.join(home, 'Library', 'Application Support', 'Google', 'Chrome', 'DevToolsActivePort'),
@@ -692,7 +708,7 @@ process.stdout.write(JSON.stringify(ports));
 `;
   try {
     const cmd =
-      host.kind === 'local'
+      executor.isLocalHost(host)
         ? 'node -'
         : 'export PATH="$HOME/.local/bin:/usr/local/bin:/usr/bin:/bin:$PATH"; node -';
     const { stdout } = await executor.runShell(host, cmd, { stdin: script, timeoutMs: 3500 });
@@ -728,14 +744,41 @@ async function readLatestBrainScreenshot(
 const fs = require('fs');
 const path = require('path');
 const os = require('os');
-const home = ${host.kind === 'local' ? JSON.stringify(localHomeDir) : 'os.homedir()'};
+const home = ${executor.isLocalHost(host) ? JSON.stringify(localHomeDir) : 'os.homedir()'};
 const targetSid = ${JSON.stringify(rawSessionId || '')};
 const lastKey = ${JSON.stringify(lastSeenKey || '')};
 const exts = new Set(['.png', '.jpg', '.jpeg', '.webp']);
 
 const dirs = [];
 const dshArtifactsRoot = path.join(home, '.dsh', 'artifacts');
-if (fs.existsSync(dshArtifactsRoot)) dirs.push(dshArtifactsRoot);
+if (fs.existsSync(dshArtifactsRoot)) {
+  if (targetSid) {
+    // Only scan screenshot directories belonging to the requested session id.
+    try {
+      for (const ent of fs.readdirSync(dshArtifactsRoot, { withFileTypes: true })) {
+        if (ent.isDirectory() && ent.name.includes(targetSid)) {
+          dirs.push(path.join(dshArtifactsRoot, ent.name));
+        }
+      }
+      // Also tolerate a nested <sessionId>/<subdir> layout.
+      if (dirs.length === 0) {
+        for (const ent of fs.readdirSync(dshArtifactsRoot, { withFileTypes: true })) {
+          if (!ent.isDirectory()) continue;
+          const sub = path.join(dshArtifactsRoot, ent.name);
+          try {
+            for (const subEnt of fs.readdirSync(sub, { withFileTypes: true })) {
+              if (subEnt.isDirectory() && subEnt.name.includes(targetSid)) {
+                dirs.push(path.join(sub, subEnt.name));
+              }
+            }
+          } catch {}
+        }
+      }
+    } catch {}
+  } else {
+    dirs.push(dshArtifactsRoot);
+  }
+}
 
 let newest = null;
 for (const dir of dirs) {
@@ -787,7 +830,7 @@ process.stdout.write(JSON.stringify({
 `;
   try {
     const cmd =
-      host.kind === 'local'
+      executor.isLocalHost(host)
         ? 'node -'
         : 'export PATH="$HOME/.local/bin:/usr/local/bin:/usr/bin:/bin:$PATH"; node -';
     const { stdout } = await executor.runShell(host, cmd, {
@@ -953,6 +996,7 @@ export function handleBrowserPreviewWsUpgrade(opts: {
     let connectingCdp = false;
     const tryAttachCdp = async () => {
       if (closed || connectingCdp || (cdpWs && cdpWs.readyState === WebSocket.OPEN)) return;
+      if (!opts.executor.hasShellAccess(opts.host)) return;
       connectingCdp = true;
       try {
         const ports = await discoverHostCdpPorts(
@@ -1154,6 +1198,7 @@ export function handleBrowserPreviewWsUpgrade(opts: {
     let pollingBrain = false;
     const pollBrainFallback = async () => {
       if (closed || pollingBrain) return;
+      if (!opts.executor.hasShellAccess(opts.host)) return;
       if (cdpWs && cdpWs.readyState === WebSocket.OPEN) return;
       pollingBrain = true;
       try {
@@ -1210,6 +1255,7 @@ export function handleBrowserPreviewWsUpgrade(opts: {
     void tryAttachCdp().then(() => pollBrainFallback());
 
     const watchInterval = setInterval(() => {
+      if (!opts.executor.hasShellAccess(opts.host)) return;
       if (!cdpWs || cdpWs.readyState !== WebSocket.OPEN) {
         void tryAttachCdp();
         void pollBrainFallback();

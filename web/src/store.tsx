@@ -5,12 +5,14 @@ import { DshWsClient, type WsStatus } from './ws';
 import {
   markAllSessionsRead,
   parsePairingPayload,
+  setMemeCatalog,
   shouldDispatchImmediately,
   triggerTextDownload,
   urlBase64ToUint8Array,
 } from './utils';
 import { installAudioUnlockListener, playAgentChime } from './components/sound';
 import type {
+  A2UICardData,
   AgentPresetEntry,
   ApprovalDraftState,
   ApprovalRequest,
@@ -19,6 +21,7 @@ import type {
   AuxFileSelection,
   AuxPaneTab,
   BgTaskItem,
+  ChatMessage,
   ConnectionConfig,
   CreateSessionRequest,
   DshPairRequest,
@@ -60,6 +63,7 @@ import type {
 
 const STORAGE_CONN = 'dsh_mobile_conn_v1';
 const STORAGE_PREFS = 'dsh_mobile_prefs_v1';
+const STORAGE_PREFS_LEGACY = 'agy_mobile_prefs_v1';
 const STORAGE_ACTIVE_SESSION = 'dsh_mobile_active_session_v1';
 const STORAGE_APPROVAL_DRAFTS = 'dsh_mobile_approval_drafts_v1';
 const STORAGE_OPEN_AUX_TABS = 'dsh_mobile_aux_tabs_v1';
@@ -96,8 +100,6 @@ export function useIsDesktop(minWidthPx = 1024): boolean {
 export type ParsedAppLinkAction =
   | { kind: 'file'; path: string; startLine?: number; endLine?: number }
   | { kind: 'conversation'; conversationId: string }
-  | { kind: 'sidecar-dashboard' }
-  | { kind: 'sidecar'; uri: string }
   | { kind: 'customization'; dir: string }
   | { kind: 'fragment'; fragmentId: string }
   | { kind: 'localhost'; url: string }
@@ -117,13 +119,6 @@ export function parseAppLinkAction(rawHref: string): ParsedAppLinkAction {
   if (/^conversation:\/\//i.test(href)) {
     const conversationId = decodeURIComponent(href.replace(/^conversation:\/\/+/i, '').split(/[?#]/)[0] || '').trim();
     return conversationId ? { kind: 'conversation', conversationId } : { kind: 'unknown', href };
-  }
-
-  if (/^sidecar:\/\//i.test(href)) {
-    if (/^sidecar:\/\/+dashboard(?:[/?#]|$)/i.test(href)) {
-      return { kind: 'sidecar-dashboard' };
-    }
-    return { kind: 'sidecar', uri: href };
   }
 
   if (/^customization:\/\//i.test(href)) {
@@ -148,7 +143,6 @@ export function parseAppLinkAction(rawHref: string): ParsedAppLinkAction {
 }
 
 const DEFAULT_PREFS: LocalUiPrefs = {
-  theme: 'terminal',
   lightColorScheme: 'archive',
   darkColorScheme: 'terminal',
   compactList: true,
@@ -180,15 +174,55 @@ function loadStoredConnection(): ConnectionConfig {
 
 function loadStoredPrefs(): LocalUiPrefs {
   try {
-    const raw = localStorage.getItem(STORAGE_PREFS);
+    let raw = localStorage.getItem(STORAGE_PREFS);
+    let dirty = false;
+    if (!raw) {
+      const legacyRaw = localStorage.getItem(STORAGE_PREFS_LEGACY);
+      if (legacyRaw) {
+        raw = legacyRaw;
+        dirty = true;
+        try {
+          localStorage.removeItem(STORAGE_PREFS_LEGACY);
+        } catch {
+          // ignore
+        }
+      }
+    }
     if (raw) {
-      const parsed = JSON.parse(raw) as Partial<LocalUiPrefs>;
-      return { ...DEFAULT_PREFS, ...parsed };
+      const parsed = JSON.parse(raw) as Partial<LocalUiPrefs> & Record<string, unknown>;
+      if (parsed.theme === ('agy-dark' as unknown)) {
+        parsed.theme = 'dsh-dark';
+        dirty = true;
+      } else if (parsed.theme === ('agy-light' as unknown)) {
+        parsed.theme = 'dsh-light';
+        dirty = true;
+      }
+      if (parsed.lightColorScheme === ('agy-light' as unknown)) {
+        parsed.lightColorScheme = 'dsh-light';
+        dirty = true;
+      }
+      if (parsed.darkColorScheme === ('agy-dark' as unknown)) {
+        parsed.darkColorScheme = 'dsh-dark';
+        dirty = true;
+      }
+      const next: LocalUiPrefs = {
+        ...DEFAULT_PREFS,
+        ...parsed,
+        customSessionOrder: Array.isArray(parsed.customSessionOrder) ? parsed.customSessionOrder : [],
+      };
+      if (dirty) {
+        try {
+          localStorage.setItem(STORAGE_PREFS, JSON.stringify(next));
+        } catch {
+          // ignore
+        }
+      }
+      return next;
     }
   } catch {
     // ignore
   }
-  return DEFAULT_PREFS;
+  return { ...DEFAULT_PREFS, customSessionOrder: [] };
 }
 
 function loadStoredJson<T>(key: string, fallback: T): T {
@@ -252,11 +286,12 @@ function extractUrlPairing(rawHref?: string): ExtractedUrlNavigation | null {
   try {
     const href = rawHref ?? window.location.href;
 
-    // Custom Capacitor / iOS / Android deep link: agymobile://session/<id>?approval=<aid>&question=<qid>
-    if (href.startsWith('agymobile://')) {
+    // Custom Capacitor / iOS / Android deep link: dshmobile://session/<id>?approval=<aid>&question=<qid>
+    // (`agymobile://` remains a legacy alias).
+    if (/^(?:dshmobile|agymobile):\/\//i.test(href)) {
       const u = new URL(href);
       const hostOrAction = u.hostname || u.pathname.replace(/^\/+/, '').split('/')[0] || '';
-      if (hostOrAction === 'session') {
+      if (hostOrAction.toLowerCase() === 'session') {
         const segId = decodeURIComponent(u.pathname.replace(/^\/+/, '').replace(/^session\/+/, ''));
         const sessionId = segId || u.searchParams.get('id') || u.searchParams.get('session') || undefined;
         const approvalId = u.searchParams.get('approval') || u.searchParams.get('approvalId') || undefined;
@@ -314,6 +349,7 @@ export interface AuxPaneOpenTarget {
   artifactName?: string;
   sidecarUri?: string;
   mcpApp?: McpAppEntrypoint;
+  a2uiCard?: A2UICardData;
   label?: string;
 }
 
@@ -385,6 +421,7 @@ export interface AppStoreValue {
   openAuxTabs: OpenAuxTabItem[];
   activateAuxTab: (tabItemId: string) => void;
   closeAuxTab: (tabItemId: string) => void;
+  registerOpenAuxTab: (kind: AuxPaneTab, target?: AuxPaneOpenTarget | string) => void;
   openAuxPane: (tab: AuxPaneTab, urlOrFile?: string | AuxPaneOpenTarget) => void;
   restartHostId: string | null;
   setRestartHostId: (id: string | null) => void;
@@ -439,6 +476,8 @@ export interface AppStoreValue {
   prefs: LocalUiPrefs;
   setTheme: (theme: ThemeMode) => void;
   updatePrefs: (patch: Partial<LocalUiPrefs>) => void;
+  settingsFocusRequest: { id: number; query: string } | null;
+  requestSettingsFocus: (query: string) => void;
 
   // Actions
   refreshBootstrap: () => Promise<boolean>;
@@ -464,11 +503,14 @@ export interface AppStoreValue {
       surfaceId?: string;
       action?: string;
       context?: Record<string, unknown>;
+      sourceComponentId?: string;
       dataModels?: Record<string, unknown>;
       skipped?: boolean;
+      userMessage?: string;
+      token?: string;
       promptText?: string;
     },
-  ) => Promise<void>;
+  ) => Promise<boolean>;
   refreshSubagents: (sessionId: string) => Promise<SubagentTreeState | null>;
   promptSubagent: (sessionId: string, childSessionId: string, message: string) => Promise<void>;
   interruptSubagent: (sessionId: string, childSessionId: string) => Promise<void>;
@@ -582,9 +624,9 @@ export interface AppStoreValue {
   removeMcpServer: (name: string, hostId?: string) => Promise<void>;
   createAutomation: (body: Omit<AutomationTrigger, 'id' | 'source'>) => Promise<boolean>;
   updateAutomation: (id: string, patch: Partial<AutomationTrigger>) => Promise<void>;
-  deleteAutomation: (id: string) => Promise<void>;
+  deleteAutomation: (id: string, hostId?: string) => Promise<void>;
   runAutomation: (id: string) => Promise<void>;
-  createTerminal: (hostId: string, cwd: string, title?: string) => Promise<TerminalTab | null>;
+  createTerminal: (hostId: string, cwd?: string, title?: string, sessionId?: string) => Promise<TerminalTab | null>;
   deleteTerminal: (id: string) => Promise<void>;
   updateSettings: (patch: Partial<MobileSettings>) => Promise<void>;
   rotateToken: () => Promise<string | null>;
@@ -695,6 +737,7 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     loadStoredJson<Record<string, OpenAuxTabItem[]>>(STORAGE_OPEN_AUX_TABS, {}),
   );
   const [restartHostId, setRestartHostId] = useState<string | null>(null);
+  const [settingsFocusRequest, setSettingsFocusRequest] = useState<{ id: number; query: string } | null>(null);
   const [listView, setListView] = useState<ListViewMode>('project');
   const [hostFilter, setHostFilter] = useState<string>('all');
   const [activeSessionId, setActiveSessionId] = useState<string | null>(
@@ -734,6 +777,7 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   const sessionStatusRef = useRef<Record<string, string>>({});
   const seenQuestionIdsRef = useRef<Set<string>>(new Set());
   const seenErrorKeysRef = useRef<Set<string>>(new Set());
+  const olderCursorRef = useRef<Record<string, number | undefined>>({});
 
   const nativeApp = isNativePlatform();
   const pushSupported =
@@ -770,6 +814,30 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     },
     [updatePrefs],
   );
+
+  const requestSettingsFocus = useCallback((categoryOrQuery: string) => {
+    const query = String(categoryOrQuery ?? '').trim();
+    setSettingsFocusRequest((prev) => ({ id: (prev?.id ?? 0) + 1, query }));
+    try {
+      sessionStorage.setItem('agy_settings_focus_query', query);
+    } catch {
+      // ignore
+    }
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('endlink:settings-focus', { detail: { query } }));
+      // Clear the sessionStorage fallback shortly afterwards so a later fresh Settings mount
+      // doesn't re-apply a stale focus query once the already-mounted screen consumed the event.
+      window.setTimeout(() => {
+        try {
+          if (sessionStorage.getItem('agy_settings_focus_query') === query) {
+            sessionStorage.removeItem('agy_settings_focus_query');
+          }
+        } catch {
+          // ignore
+        }
+      }, 1500);
+    }
+  }, []);
 
   const updateApprovalDraft = useCallback((approvalId: string, patch: Partial<ApprovalDraftState>) => {
     setApprovalDrafts((prev) => {
@@ -937,6 +1005,16 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chil
             mcpApp: urlOrFile.mcpApp,
           };
         }
+        if (urlOrFile.a2uiCard) {
+          const card = urlOrFile.a2uiCard;
+          const sid = card.surfaceId || card.id;
+          tabItem = {
+            id: `a2ui:${sid}`,
+            kind: 'a2ui-dock',
+            label: urlOrFile.label || card.title || sid,
+            a2uiCard: card,
+          };
+        }
       }
 
       if (tabItem) {
@@ -1034,6 +1112,116 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       persistAuxTabs((prev) => {
         const list = prev[sid] || [];
         return { ...prev, [sid]: list.filter((t) => t.id !== tabItemId) };
+      });
+    },
+    [persistAuxTabs],
+  );
+
+  /**
+   * Register an open aux tab in persistence ONLY (no pending file/artifact state, no overlay changes).
+   * Used by workbench sheets after they have already fetched/rendered the file, preventing the
+   * pendingAuxFilePath -> openAuxPane -> pendingAuxFilePath infinite reload loop.
+   */
+  const registerOpenAuxTab = useCallback(
+    (kind: AuxPaneTab, target?: AuxPaneOpenTarget | string) => {
+      let tabItem: OpenAuxTabItem | null = null;
+      if (typeof target === 'string' && target.trim()) {
+        const value = target.trim();
+        if (kind === 'files') {
+          const parsed = parseFilePathAndLineRange(value);
+          tabItem = {
+            id: `files:${parsed.path}`,
+            kind: 'files',
+            label: parsed.path.split('/').filter(Boolean).pop() || parsed.path,
+            filePath: parsed.path,
+            startLine: parsed.startLine,
+            endLine: parsed.endLine,
+          };
+        } else if (kind === 'artifacts') {
+          tabItem = {
+            id: `artifacts:${value}`,
+            kind: 'artifacts',
+            label: value,
+            artifactName: value,
+          };
+        } else if (kind === 'preview') {
+          tabItem = {
+            id: `preview:${value}`,
+            kind: 'preview',
+            label: value.replace(/^https?:\/\//, '').slice(0, 28) || 'Preview',
+            previewUrl: value,
+          };
+        } else {
+          tabItem = { id: `${kind}:${value}`, kind, label: value };
+        }
+      } else if (target && typeof target === 'object') {
+        if (target.filePath) {
+          const parsed = parseFilePathAndLineRange(target.filePath);
+          const sel: AuxFileSelection = {
+            path: parsed.path,
+            startLine: target.startLine ?? parsed.startLine,
+            endLine: target.endLine ?? parsed.endLine,
+          };
+          tabItem = {
+            id: `files:${sel.path}`,
+            kind: 'files',
+            label: target.label || sel.path.split('/').filter(Boolean).pop() || sel.path,
+            filePath: sel.path,
+            startLine: sel.startLine,
+            endLine: sel.endLine,
+          };
+        } else if (target.artifactName) {
+          tabItem = {
+            id: `artifacts:${target.artifactName}`,
+            kind: 'artifacts',
+            label: target.label || target.artifactName,
+            artifactName: target.artifactName,
+          };
+        } else if (target.a2uiCard) {
+          const card = target.a2uiCard;
+          const sid = card.surfaceId || card.id;
+          tabItem = {
+            id: `a2ui:${sid}`,
+            kind: 'a2ui-dock',
+            label: target.label || card.title || sid,
+            a2uiCard: card,
+          };
+        } else if (target.mcpApp) {
+          tabItem = {
+            id: `mcp-app:${target.mcpApp.id}`,
+            kind: 'mcp-app',
+            label: target.label || target.mcpApp.title,
+            mcpApp: target.mcpApp,
+          };
+        } else if (target.previewUrl) {
+          tabItem = {
+            id: `preview:${target.previewUrl}`,
+            kind: 'preview',
+            label: target.label || target.previewUrl.replace(/^https?:\/\//, '').slice(0, 28) || 'Preview',
+            previewUrl: target.previewUrl,
+          };
+        } else if (target.sidecarUri) {
+          tabItem = {
+            id: `sidecar:${target.sidecarUri}`,
+            kind: 'preview',
+            label: target.label || 'Sidecar',
+            sidecarUri: target.sidecarUri,
+          };
+        }
+      } else {
+        tabItem = { id: `${kind}`, kind, label: kind };
+      }
+      if (!tabItem) return;
+      const sid = activeSessionIdRef.current || '__global__';
+      const itemToSave = tabItem;
+      persistAuxTabs((prev) => {
+        const list = prev[sid] || [];
+        const idx = list.findIndex((t) => t.id === itemToSave.id);
+        const nextList =
+          idx >= 0
+            ? list.map((t, i) => (i === idx ? itemToSave : t))
+            : [...list.slice(-11), itemToSave];
+        return { ...prev, [sid]: nextList };
       });
     },
     [persistAuxTabs],
@@ -1327,6 +1515,16 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chil
           setTerminalTabs((prev) => prev.filter((t) => t.id !== ev.tabId));
           break;
         }
+        case 'plugin_install_progress': {
+          if (ev.error) {
+            showToast(`插件安装失败：${ev.error}`, 'error');
+          } else if (ev.done) {
+            showToast(`插件安装完成${ev.message ? `：${ev.message}` : ''}`);
+          } else if (ev.message) {
+            showToast(ev.message);
+          }
+          break;
+        }
         case 'approval_required': {
           setPendingApprovals((prev) => {
             const exists = prev.some((a) => a.id === ev.approval.id);
@@ -1360,7 +1558,7 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chil
 
   const syncDraftControlsFromSession = useCallback((sess?: UnifiedSession | null) => {
     if (!sess) return;
-    if (sess.model && sess.model !== 'Antigravity' && sess.model !== 'default') {
+    if (sess.model && sess.model !== 'default') {
       setDraftModel(sess.model);
     }
     if (sess.thoughtLevel) {
@@ -1373,124 +1571,137 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chil
 
   const refreshBootstrap = useCallback(
     async (overrideConn?: ConnectionConfig): Promise<boolean> => {
-      const activeConn = overrideConn || api.getConfig();
-      if (isNativePlatform() && !activeConn.serverUrl.trim()) {
+      const initialConn = overrideConn || api.getConfig();
+      if (isNativePlatform() && !initialConn.serverUrl.trim()) {
         setLoading(false);
         setAuthRequired(true);
-        setLastError('请扫码或输入 DSH Mobile 服务端地址与令牌以完成配对');
+        setLastError('请扫码或输入 ENDLINK 服务端地址与令牌以完成配对');
         return false;
       }
 
-      setLoading(true);
-      setLastError(null);
-      try {
-        const data = await api.bootstrap();
-        setHosts(data.hosts || []);
-        const stateMap: Record<string, HostRuntimeState> = {};
-        for (const hs of data.hostStates || []) stateMap[hs.hostId] = hs;
-        setHostStates(stateMap);
-        setSessions(data.sessions || []);
-        const statuses: Record<string, string> = {};
-        for (const s of data.sessions || []) statuses[s.id] = s.status;
-        sessionStatusRef.current = statuses;
-        setPendingApprovals(data.pendingApprovals || []);
-        if (data.groups) setGroups(data.groups);
-        if (data.triggers) setTriggers(data.triggers);
-        if (data.feeds) setFeeds(data.feeds);
-        if (data.projects) setProjects(data.projects);
-        if (data.agentPresets) setAgentPresets(data.agentPresets);
-        if (data.permissionPresets) setPermissionPresets(data.permissionPresets);
-        if (data.settings) {
-          setSettings(data.settings);
-          if (data.settings.defaultModel) {
-            setDraftModel((curr) => curr || data.settings.defaultModel || '');
+      const runBootstrap = async (activeConn: ConnectionConfig, allowTailscaleRetry: boolean): Promise<boolean> => {
+        setLoading(true);
+        setLastError(null);
+        try {
+          const data = await api.bootstrap();
+          setHosts(data.hosts || []);
+          const stateMap: Record<string, HostRuntimeState> = {};
+          for (const hs of data.hostStates || []) stateMap[hs.hostId] = hs;
+          setHostStates(stateMap);
+          setSessions(data.sessions || []);
+          const statuses: Record<string, string> = {};
+          for (const s of data.sessions || []) statuses[s.id] = s.status;
+          sessionStatusRef.current = statuses;
+          setPendingApprovals(data.pendingApprovals || []);
+          if (data.groups) setGroups(data.groups);
+          if (data.triggers) setTriggers(data.triggers);
+          if (data.feeds) setFeeds(data.feeds);
+          if (data.projects) setProjects(data.projects);
+          if (data.agentPresets) setAgentPresets(data.agentPresets);
+          if (data.permissionPresets) setPermissionPresets(data.permissionPresets);
+          if (data.settings) {
+            setSettings(data.settings);
+            if (data.settings.defaultModel) {
+              setDraftModel((curr) => curr || data.settings.defaultModel || '');
+            }
+            if (data.settings.defaultMode) setDraftMode(data.settings.defaultMode);
+            if (data.settings.defaultThoughtLevel) setDraftThoughtLevel(data.settings.defaultThoughtLevel);
           }
-          if (data.settings.defaultMode) setDraftMode(data.settings.defaultMode);
-          if (data.settings.defaultThoughtLevel) setDraftThoughtLevel(data.settings.defaultThoughtLevel);
-        }
-        const modelList = data.models || [];
-        setModels(modelList);
-        const localHostId = data.hosts?.find((h) => h.kind === 'local')?.id || data.hosts?.[0]?.id;
-        if (localHostId) {
-          setModelsByHost((prev) => ({ ...prev, [localHostId]: modelList }));
-          setUsageByHost((prev) => ({ ...prev, [localHostId]: data.usage || null }));
-        }
-        setPlugins(data.plugins || []);
-        setSlashCommands(data.slashCommands || []);
-        setUsage(data.usage || null);
-        setVapidPublicKey(data.vapidPublicKey || '');
-        setPairInfo(data.pairInfo || null);
-        if (typeof data.seq === 'number') {
-          wsRef.current?.setLastSeq(data.seq, true);
-        }
-        setAuthRequired(false);
+          const modelList = data.models || [];
+          setModels(modelList);
+          const localHostId = data.hosts?.find((h) => h.kind === 'local')?.id || data.hosts?.[0]?.id;
+          if (localHostId) {
+            setModelsByHost((prev) => ({ ...prev, [localHostId]: modelList }));
+            setUsageByHost((prev) => ({ ...prev, [localHostId]: data.usage || null }));
+          }
+          setPlugins(data.plugins || []);
+          setSlashCommands(data.slashCommands || []);
+          setUsage(data.usage || null);
+          setVapidPublicKey(data.vapidPublicKey || '');
+          setPairInfo(data.pairInfo || null);
+          if (typeof data.seq === 'number') {
+            wsRef.current?.setLastSeq(data.seq, true);
+          }
+          setAuthRequired(false);
 
-        let chosenSession: UnifiedSession | null = null;
-        setActiveSessionId((curr) => {
-          if (curr) {
-            const matched = data.sessions.find((s) => s.id === curr || s.rawId === curr);
-            if (matched) {
-              chosenSession = matched;
-              if (matched.id !== curr) localStorage.setItem(STORAGE_ACTIVE_SESSION, matched.id);
-              return matched.id;
+          let chosenSession: UnifiedSession | null = null;
+          setActiveSessionId((curr) => {
+            if (curr) {
+              const matched = data.sessions.find((s) => s.id === curr || s.rawId === curr);
+              if (matched) {
+                chosenSession = matched;
+                if (matched.id !== curr) localStorage.setItem(STORAGE_ACTIVE_SESSION, matched.id);
+                return matched.id;
+              }
+            }
+            const first = data.sessions[0] || null;
+            chosenSession = first;
+            if (first) localStorage.setItem(STORAGE_ACTIVE_SESSION, first.id);
+            return first?.id || null;
+          });
+
+          if (chosenSession) {
+            const sess = chosenSession as UnifiedSession;
+            syncDraftControlsFromSession(sess);
+            if (sess.messages.length === 0) {
+              void api
+                .getSession(sess.id)
+                .then((fresh) => {
+                  setSessions((prev) => prev.map((s) => (s.id === fresh.id ? fresh : s)));
+                  syncDraftControlsFromSession(fresh);
+                })
+                .catch(() => undefined);
             }
           }
-          const first = data.sessions[0] || null;
-          chosenSession = first;
-          if (first) localStorage.setItem(STORAGE_ACTIVE_SESSION, first.id);
-          return first?.id || null;
-        });
-
-        if (chosenSession) {
-          const sess = chosenSession as UnifiedSession;
-          syncDraftControlsFromSession(sess);
-          if (sess.messages.length === 0) {
-            void api
-              .getSession(sess.id)
-              .then((fresh) => {
-                setSessions((prev) => prev.map((s) => (s.id === fresh.id ? fresh : s)));
-                syncDraftControlsFromSession(fresh);
-              })
-              .catch(() => undefined);
-          }
-        }
-        return true;
-      } catch (err) {
-        if (err instanceof ApiError && err.status === 401) {
-          if (!isNativePlatform()) {
-            const ts = await api.tryTailscaleAuth();
-            if (ts?.ok && ts.token && ts.token !== activeConn.token) {
-              const nextConn: ConnectionConfig = {
-                serverUrl: activeConn.serverUrl || '',
-                token: ts.token,
-              };
-              localStorage.setItem(STORAGE_CONN, JSON.stringify(nextConn));
-              api.configure(nextConn);
-              setConn(nextConn);
-              return false;
+          return true;
+        } catch (err) {
+          if (err instanceof ApiError && err.status === 401) {
+            if (!isNativePlatform() && allowTailscaleRetry) {
+              const ts = await api.tryTailscaleAuth();
+              if (ts?.ok && ts.token && ts.token !== activeConn.token) {
+                const nextConn: ConnectionConfig = {
+                  serverUrl: activeConn.serverUrl || '',
+                  token: ts.token,
+                };
+                localStorage.setItem(STORAGE_CONN, JSON.stringify(nextConn));
+                api.configure(nextConn);
+                setConn(nextConn);
+                // Retry bootstrap immediately with the fresh Tailscale token so callers
+                // (e.g. saveConnection) don't treat the adoption as a failed connection.
+                return runBootstrap(nextConn, false);
+              }
             }
+            setAuthRequired(true);
+            setLastError('需要身份令牌（Token）配对连接');
+          } else if (
+            isNativePlatform() &&
+            (!activeConn.token.trim() || (err instanceof ApiError && err.status === 404))
+          ) {
+            setAuthRequired(true);
+            setLastError(err instanceof Error ? err.message : '请检查服务端地址与 Token');
+          } else {
+            setLastError(err instanceof Error ? err.message : '无法连接 ENDLINK 服务端');
           }
-          setAuthRequired(true);
-          setLastError('需要身份令牌（Token）配对连接');
-        } else if (
-          isNativePlatform() &&
-          (!activeConn.token.trim() || (err instanceof ApiError && err.status === 404))
-        ) {
-          setAuthRequired(true);
-          setLastError(err instanceof Error ? err.message : '请检查服务端地址与 Token');
-        } else {
-          setLastError(err instanceof Error ? err.message : '无法连接 ENDLINK 服务端');
+          return false;
+        } finally {
+          setLoading(false);
         }
-        return false;
-      } finally {
-        setLoading(false);
-      }
+      };
+      return runBootstrap(initialConn, true);
     },
     [syncDraftControlsFromSession],
   );
 
   useEffect(() => {
     api.configure(conn);
+    let cancelled = false;
+    // Initialize the DSH meme catalog for `[表情: ...]` rendering on app boot.
+    void api
+      .getMemeCatalog()
+      .then((items) => {
+        if (Array.isArray(items)) setMemeCatalog(items);
+      })
+      .catch(() => undefined);
 
     const client = new DshWsClient({
       onEvent: (ev) => applyWsEvent(ev),
@@ -1511,13 +1722,16 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     wsRef.current = client;
 
     void refreshBootstrap(conn).then((ok) => {
+      if (cancelled) return;
       if (ok) {
-        client.start(conn);
+        const effectiveConn = api.getConfig();
+        client.start(effectiveConn.token && effectiveConn.token !== conn.token ? effectiveConn : conn);
         void api.ensureShortLivedTicket('media');
       }
     });
 
     return () => {
+      cancelled = true;
       client.stop();
       wsRef.current = null;
     };
@@ -1618,10 +1832,10 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         approvalId?: string;
         questionId?: string;
       } | null;
-      if (data?.type === 'focus_session' && data.sessionId) {
+      if (data?.type === 'focus_session' && (data.sessionId || data.approvalId || data.questionId)) {
         if (data.approvalId) setFocusedApprovalId(data.approvalId);
         if (data.questionId) setFocusedQuestionId(data.questionId);
-        void selectSession(data.sessionId, true);
+        if (data.sessionId) void selectSession(data.sessionId, true);
       }
     };
     navigator.serviceWorker.addEventListener('message', handler);
@@ -1644,14 +1858,19 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       };
       api.configure(cleaned);
       const ok = await refreshBootstrap(cleaned);
+      const effective = api.getConfig();
+      const adoptedFreshTailscaleToken = Boolean(effective.token && effective.token !== cleaned.token);
+      const connectionToPersist: ConnectionConfig =
+        ok && adoptedFreshTailscaleToken ? effective : cleaned;
       if (ok) {
-        localStorage.setItem(STORAGE_CONN, JSON.stringify(cleaned));
+        localStorage.setItem(STORAGE_CONN, JSON.stringify(connectionToPersist));
         if (reconnect) {
-          setConn(cleaned);
+          setConn(connectionToPersist);
         }
         void hapticNotify('success');
       } else {
-        if (conn.token && (conn.serverUrl || !isNativePlatform())) {
+        // Never restore the stale connection over a fresh Tailscale token adopted during bootstrap.
+        if (!adoptedFreshTailscaleToken && conn.token && (conn.serverUrl || !isNativePlatform())) {
           api.configure(conn);
         }
         void hapticNotify('error');
@@ -1797,7 +2016,15 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         if (res.session) {
           setSessions((prev) => prev.map((s) => (s.id === sessionId ? res.session! : s)));
         }
-        showToast(`Goal 已更新 (${verb})`);
+        const goalVerbLabels: Record<typeof verb, string> = {
+          create: '已创建',
+          edit: '已更新',
+          pause: '已暂停',
+          resume: '已恢复',
+          complete: '已完成',
+          clear: '已清空',
+        };
+        showToast(`Goal ${goalVerbLabels[verb] ?? '已更新'}`);
         return true;
       } catch (err) {
         showToast(err instanceof Error ? err.message : '更新 Goal 失败', 'error');
@@ -1828,16 +2055,25 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         surfaceId?: string;
         action?: string;
         context?: Record<string, unknown>;
+        sourceComponentId?: string;
         dataModels?: Record<string, unknown>;
         skipped?: boolean;
+        userMessage?: string;
+        token?: string;
         promptText?: string;
       },
-    ) => {
+    ): Promise<boolean> => {
       try {
-        await api.submitA2uiAnswer(sessionId, body);
+        const res = await api.submitA2uiAnswer(sessionId, body);
+        if (res && typeof res === 'object' && res.ok === false) {
+          showToast('提交交互卡片失败', 'error');
+          return false;
+        }
         showToast(body.skipped ? '已跳过交互卡片' : '已提交交互卡片');
+        return true;
       } catch (err) {
         showToast(err instanceof Error ? err.message : '提交 A2UI 失败', 'error');
+        return false;
       }
     },
     [showToast],
@@ -2098,23 +2334,64 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       const target = sessions.find((s) => s.id === id);
       if (!target) return false;
       try {
+        const mergeOlderPage = (page: {
+          messages: ChatMessage[];
+          total: number;
+        }) => {
+          setSessions((prev) =>
+            prev.map((s) => {
+              if (s.id !== id) return s;
+              const existingIds = new Set(s.messages.map((m) => m.id));
+              const older = page.messages.filter((m) => !existingIds.has(m.id));
+              if (older.length === 0) return s;
+              const merged = [...older, ...s.messages];
+              const preservedTotal = Math.max(
+                target.totalMessages ?? 0,
+                target.messages.length,
+                typeof page.total === 'number' ? page.total : 0,
+                s.totalMessages ?? 0,
+                merged.length,
+              );
+              return {
+                ...s,
+                messages: merged,
+                totalMessages: preservedTotal,
+              };
+            }),
+          );
+        };
+
+        const earliestSeq = target.messages.find((m) => typeof m.seq === 'number')?.seq;
+        const cursorSeq = olderCursorRef.current[id] ?? earliestSeq;
+        if (typeof cursorSeq === 'number' && cursorSeq > 1) {
+          const page = await api.getSessionMessagesPage(id, 0, 50, {
+            beforeSeq: cursorSeq,
+            maxMessages: 50,
+          });
+          if (page.messages.length === 0) {
+            delete olderCursorRef.current[id];
+            return false;
+          }
+          if (typeof page.nextBeforeSeq === 'number' && page.nextBeforeSeq > 0) {
+            olderCursorRef.current[id] = page.nextBeforeSeq;
+          } else if (!page.hasMore) {
+            delete olderCursorRef.current[id];
+          } else {
+            const firstSeq = page.messages.find((m) => typeof m.seq === 'number')?.seq;
+            if (typeof firstSeq === 'number' && firstSeq < cursorSeq) {
+              olderCursorRef.current[id] = firstSeq;
+            } else {
+              delete olderCursorRef.current[id];
+            }
+          }
+          mergeOlderPage(page);
+          return page.hasMore || (typeof page.nextBeforeSeq === 'number' && page.nextBeforeSeq > 0);
+        }
+
         const earliestStep = target.messages.find((m) => typeof m.startStepIndex === 'number')?.startStepIndex;
         if (typeof earliestStep === 'number' && earliestStep > 0) {
           const page = await api.getSessionMessagesPage(id, 0, 50, { beforeStepIndex: earliestStep });
-          if (page.messages.length > 0) {
-            setSessions((prev) =>
-              prev.map((s) => {
-                if (s.id !== id) return s;
-                const existingIds = new Set(s.messages.map((m) => m.id));
-                const older = page.messages.filter((m) => !existingIds.has(m.id));
-                return {
-                  ...s,
-                  messages: [...older, ...s.messages],
-                  totalMessages: page.total,
-                };
-              }),
-            );
-          }
+          if (page.messages.length > 0) mergeOlderPage(page);
           return page.hasMore;
         }
 
@@ -2125,20 +2402,7 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         const start = Math.max(0, remaining - 50);
         const count = remaining - start;
         const page = await api.getSessionMessagesPage(id, start, count);
-        if (page.messages.length > 0) {
-          setSessions((prev) =>
-            prev.map((s) => {
-              if (s.id !== id) return s;
-              const existingIds = new Set(s.messages.map((m) => m.id));
-              const older = page.messages.filter((m) => !existingIds.has(m.id));
-              return {
-                ...s,
-                messages: [...older, ...s.messages],
-                totalMessages: page.total,
-              };
-            }),
-          );
-        }
+        if (page.messages.length > 0) mergeOlderPage(page);
         return start > 0;
       } catch (err) {
         showToast(err instanceof Error ? err.message : '加载更早消息失败', 'error');
@@ -2179,7 +2443,7 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chil
           format === 'json'
             ? JSON.stringify(target, null, 2)
             : `# ${target.title}\n\n${target.messages
-                .map((m) => `### ${m.role === 'user' ? 'User' : 'AGY'} (${m.time})\n\n${m.text}`)
+                .map((m) => `### ${m.role === 'user' ? 'User' : 'Assistant'} (${m.time})\n\n${m.text}`)
                 .join('\n\n---\n\n')}`;
         await shareOrDownload(`${target.rawId || 'session'}.${format}`, content);
         showToast(`已导出本地副本 (${format.toUpperCase()})`);
@@ -2609,9 +2873,6 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       const finalOptionId = optionId ?? draft?.selectedOptionId;
       const editedScope = extra?.editedScope ?? draft?.editedScope;
       const feedback = extra?.feedback ?? draft?.rejectFeedback;
-      setPendingApprovals((prev) => prev.filter((a) => a.id !== approvalId));
-      clearApprovalDraft(approvalId);
-      setFocusedApprovalId((curr) => (curr === approvalId ? null : curr));
       try {
         await api.resolveApproval(approvalId, {
           decision,
@@ -2619,6 +2880,11 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chil
           ...(editedScope ? { editedScope } : {}),
           ...(feedback ? { feedback } : {}),
         });
+        // Only clear the pending approval after the server confirms it, so a failed
+        // request never silently drops an approval the user still needs to handle.
+        setPendingApprovals((prev) => prev.filter((a) => a.id !== approvalId));
+        clearApprovalDraft(approvalId);
+        setFocusedApprovalId((curr) => (curr === approvalId ? null : curr));
         void hapticNotify('success');
         showToast(decision === 'allow' ? '已批准操作' : '已拒绝操作');
       } catch (err) {
@@ -2877,7 +3143,11 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     async (id: string, patch: Partial<AutomationTrigger>) => {
       try {
         const t = await api.updateAutomation(id, patch);
-        setTriggers((prev) => prev.map((x) => (x.id === id ? t : x)));
+        if (t && typeof t === 'object') {
+          setTriggers((prev) => prev.map((x) => (x.id === id ? { ...x, ...t, id } : x)));
+        } else {
+          setTriggers((prev) => prev.map((x) => (x.id === id ? { ...x, ...patch } : x)));
+        }
       } catch (err) {
         showToast(err instanceof Error ? err.message : '更新任务失败', 'error');
       }
@@ -2886,9 +3156,9 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   );
 
   const deleteAutomation = useCallback(
-    async (id: string) => {
+    async (id: string, hostId?: string) => {
       try {
-        await api.deleteAutomation(id);
+        await api.deleteAutomation(id, hostId);
         setTriggers((prev) => prev.filter((x) => x.id !== id));
         showToast('已删除定时任务');
       } catch (err) {
@@ -2912,9 +3182,9 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   );
 
   const createTerminal = useCallback(
-    async (hostId: string, cwd: string, title?: string): Promise<TerminalTab | null> => {
+    async (hostId: string, cwd = '', title?: string, sessionId?: string): Promise<TerminalTab | null> => {
       try {
-        const tab = await api.createTerminal(hostId, cwd, title);
+        const tab = await api.createTerminal(hostId, cwd, title, sessionId);
         setTerminalTabs((prev) => [...prev.filter((t) => t.id !== tab.id), tab]);
         return tab;
       } catch (err) {
@@ -3088,19 +3358,6 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chil
           void selectSession(action.conversationId, true);
           return true;
         }
-        case 'sidecar-dashboard': {
-          setOverlay(null);
-          setPluginsTab('automations');
-          setScreen('plugins');
-          return true;
-        }
-        case 'sidecar': {
-          openAuxPane('preview', {
-            previewUrl: action.uri,
-            label: options?.label?.trim() || action.uri,
-          });
-          return true;
-        }
         case 'customization': {
           if (action.dir) {
             try {
@@ -3213,6 +3470,7 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     openAuxTabs,
     activateAuxTab,
     closeAuxTab,
+    registerOpenAuxTab,
     openAuxPane,
     restartHostId,
     setRestartHostId,
@@ -3261,6 +3519,8 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     prefs,
     setTheme,
     updatePrefs,
+    settingsFocusRequest,
+    requestSettingsFocus,
     refreshBootstrap,
     refreshSessions,
     refreshFeeds,

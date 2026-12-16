@@ -1,4 +1,5 @@
 import { spawn, type ChildProcess } from 'node:child_process';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import { StringDecoder } from 'node:string_decoder';
@@ -232,6 +233,10 @@ interface TabRuntime {
   cols: number;
   rows: number;
   isPty: boolean;
+  /** Monotonic uplink sequence for the current DSH `terminal/attach` stream. */
+  dshSeq: number;
+  /** Whether the DSH terminal currently accepts writes. */
+  dshWritable: boolean;
 }
 
 export class TerminalManager {
@@ -336,7 +341,8 @@ export class TerminalManager {
       });
     }
 
-    const resolvedCwd = cwd?.trim() || host.defaultWorkspaces[0] || (host.kind === 'local' ? os.homedir() : '~');
+    const resolvedCwd =
+      cwd?.trim() || host.defaultWorkspaces[0] || (this.executor.isLocalHost(host) ? os.homedir() : '~');
     const id = `term-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
     const tab: TerminalTab = {
       id,
@@ -362,6 +368,8 @@ export class TerminalManager {
       cols: 80,
       rows: 24,
       isPty: false,
+      dshSeq: 0,
+      dshWritable: true,
     });
     this.emit({ type: 'terminal_created', tab: { ...tab } });
     return { ...tab };
@@ -377,17 +385,27 @@ export class TerminalManager {
     title?: string,
     sessionId?: string
   ): Promise<TerminalTab> {
+    const runningCount = Array.from(this.tabs.values()).filter((r) => r.tab.status === 'running').length;
+    if (runningCount >= MAX_CONCURRENT_TABS) {
+      throw Object.assign(new Error(`Maximum concurrent terminal tabs (${MAX_CONCURRENT_TABS}) reached`), {
+        statusCode: 429,
+      });
+    }
+
+    let dshError: string | undefined;
     if (sessionId && this.dshGateway && this.dshGateway.isHostConnected(host.id)) {
       const parsed = parseUnifiedSessionId(sessionId);
       if (parsed && parsed.hostId === host.id) {
         try {
           const rpc = await this.dshGateway.getRpcClient(host.id);
           const mux = this.dshGateway.getMuxClient(host.id);
+          // DSH `terminal/create` requires a stable caller-generated id matching /^[\w-]{1,128}$/
+          // and rejects extra fields such as cwd/title.
+          const dshRequestId = `term_${crypto.randomBytes(4).toString('hex')}`;
           const created = await rpc.call<Record<string, unknown>>('terminal/create', {
             agentId: parsed.rawId,
             request: {
-              ...(cwd ? { cwd } : {}),
-              ...(title ? { title } : {}),
+              id: dshRequestId,
               cols: 80,
               rows: 24,
             },
@@ -420,6 +438,8 @@ export class TerminalManager {
               cols: 80,
               rows: 24,
               isPty: true,
+              dshSeq: 0,
+              dshWritable: true,
             };
             rt.muxStream = mux.openStream(
               'terminal/attach',
@@ -428,8 +448,73 @@ export class TerminalManager {
                 onItem: (frame) => {
                   if (!frame || typeof frame !== 'object') return;
                   const f = frame as Record<string, unknown>;
+                  const applyInfo = (infoRaw: unknown) => {
+                    if (!infoRaw || typeof infoRaw !== 'object') return;
+                    const info = infoRaw as Record<string, unknown>;
+                    if (typeof info.title === 'string' && info.title && info.title !== rt.tab.title) {
+                      rt.tab.title = info.title;
+                    }
+                    if (typeof info.cwd === 'string' && info.cwd && info.cwd !== rt.tab.cwd) {
+                      rt.tab.cwd = info.cwd;
+                    }
+                    if (typeof info.cols === 'number' && info.cols > 0) rt.cols = info.cols;
+                    if (typeof info.rows === 'number' && info.rows > 0) rt.rows = info.rows;
+                    if (info.state === 'exited' || info.state === 'failed') {
+                      rt.tab.status = 'closed';
+                    }
+                  };
+                  const frameType = typeof f.type === 'string' ? f.type : '';
+                  if (frameType === 'snapshot') {
+                    applyInfo(f.info);
+                    if (typeof f.writable === 'boolean') rt.dshWritable = f.writable;
+                    if (typeof f.screen === 'string' && f.screen) {
+                      rt.buffer = Buffer.alloc(0);
+                      rt.decoder = new StringDecoder('utf8');
+                      this.appendBuffer(rt, f.screen);
+                    } else if (typeof f.snapshot === 'string' && f.snapshot) {
+                      rt.buffer = Buffer.alloc(0);
+                      rt.decoder = new StringDecoder('utf8');
+                      this.appendBuffer(rt, f.snapshot);
+                    }
+                    return;
+                  }
+                  if (frameType === 'output') {
+                    if (typeof f.data === 'string' && f.data) {
+                      this.appendBuffer(rt, f.data);
+                    } else if (typeof f.screen === 'string' && f.screen) {
+                      this.appendBuffer(rt, f.screen);
+                    }
+                    return;
+                  }
+                  if (frameType === 'state') {
+                    applyInfo(f.info);
+                    if (typeof f.writable === 'boolean') rt.dshWritable = f.writable;
+                    return;
+                  }
+                  if (frameType === 'ack') {
+                    const refusal = typeof f.refusal === 'string' ? f.refusal : '';
+                    if (refusal === 'not-running') {
+                      rt.tab.status = 'closed';
+                    } else if (refusal === 'read-only') {
+                      rt.dshWritable = false;
+                    }
+                    return;
+                  }
+                  if (frameType === 'refusal') {
+                    const reason =
+                      typeof f.reason === 'string'
+                        ? f.reason
+                        : typeof f.message === 'string'
+                          ? f.message
+                          : 'refused';
+                    if (reason === 'not-running') rt.tab.status = 'closed';
+                    return;
+                  }
+                  // Legacy / tolerant fallbacks
                   if (typeof f.data === 'string' && f.data) {
                     this.appendBuffer(rt, f.data);
+                  } else if (typeof f.screen === 'string' && f.screen) {
+                    this.appendBuffer(rt, f.screen);
                   } else if (typeof f.snapshot === 'string' && f.snapshot) {
                     this.appendBuffer(rt, f.snapshot);
                   }
@@ -446,12 +531,37 @@ export class TerminalManager {
             this.emit({ type: 'terminal_created', tab: { ...tab } });
             return { ...tab };
           }
-        } catch {
-          // Fall through to SSH/local PTY
+        } catch (err) {
+          dshError = err instanceof Error ? err.message : String(err);
         }
       }
     }
+    if (!this.executor.hasShellAccess(host)) {
+      throw Object.assign(
+        new Error(
+          sessionId
+            ? `当前 DSH 远端主机「${host.name}」未配置 SSH，且原生终端创建/连接失败${
+                dshError ? `（${dshError}）` : ''
+              }，无法创建终端`
+            : `当前 DSH 远端主机「${host.name}」未配置 SSH，且未提供会话 ID，无法创建终端`
+        ),
+        { statusCode: 501 }
+      );
+    }
     return this.createTab(host, cwd, title);
+  }
+
+  private sendDshFrame(
+    rt: TabRuntime,
+    frame: { type: 'write'; data: string } | { type: 'resize'; cols: number; rows: number }
+  ): boolean {
+    if (!rt.muxStream) return false;
+    rt.dshSeq += 1;
+    const payload =
+      frame.type === 'write'
+        ? { type: 'write', sequence: rt.dshSeq, data: frame.data }
+        : { type: 'resize', sequence: rt.dshSeq, cols: frame.cols, rows: frame.rows };
+    return rt.muxStream.send(payload);
   }
 
   private ensureProcess(rt: TabRuntime, cols = 80, rows = 24): void {
@@ -463,7 +573,7 @@ export class TerminalManager {
     rt.rows = Math.max(5, Math.min(200, Math.floor(rows)));
     const cwd = rt.tab.cwd;
 
-    if (rt.host.kind === 'local') {
+    if (this.executor.isLocalHost(rt.host)) {
       const effectiveCwd = cwd.startsWith('~/')
         ? `${os.homedir()}/${cwd.slice(2)}`
         : cwd === '~'
@@ -494,6 +604,10 @@ export class TerminalManager {
 
     // Remote SSH host: run PYTHON_PTY_BRIDGE via multiplexed OpenSSH transport so dynamic PTY resize works!
     const target = this.executor.getActiveRoute(rt.host);
+    if (!target) {
+      rt.tab.status = 'closed';
+      return;
+    }
     const { args, destination } = buildSshTransportArgs(rt.host, target);
     const remoteCmd = [
       `if command -v python3 >/dev/null 2>&1; then`,
@@ -607,7 +721,8 @@ export class TerminalManager {
         };
         if (msg.type === 'input' && typeof msg.data === 'string') {
           if (rt.tab.backend === 'dsh-mux' && rt.muxStream) {
-            rt.muxStream.send({ type: 'input', data: msg.data });
+            if (!rt.dshWritable) return;
+            this.sendDshFrame(rt, { type: 'write', data: msg.data });
             return;
           }
           if (!rt.proc && rt.tab.status === 'running') {
@@ -643,7 +758,7 @@ export class TerminalManager {
     rt.rows = safeRows;
 
     if (rt.tab.backend === 'dsh-mux' && rt.muxStream) {
-      return rt.muxStream.send({ type: 'resize', cols: safeCols, rows: safeRows });
+      return this.sendDshFrame(rt, { type: 'resize', cols: safeCols, rows: safeRows });
     }
 
     if (rt.ctrlStream) {

@@ -55,6 +55,12 @@ export class DshMuxClient {
   private openPromise: Promise<void> | null = null;
   private closed = false;
   private closedError: RpcError | null = null;
+  /** True while the caller is deliberately tearing this mux down (no reconnect notification). */
+  private intentionalClose = false;
+  /** Guards against notifying the socket-close hook twice for one generation. */
+  private closeNotified = false;
+  /** Incremented on every `start()`; stale socket events from an older generation are ignored. */
+  private generation = 0;
   private nextId = 1;
   private readonly streams = new Map<string, InternalStream>();
 
@@ -70,14 +76,17 @@ export class DshMuxClient {
     if (this.openPromise) return this.openPromise;
     this.closed = false;
     this.closedError = null;
+    this.intentionalClose = false;
+    this.closeNotified = false;
+    this.ws?.close();
+    this.ws = null;
+    const generation = ++this.generation;
 
     this.openPromise = new Promise<void>((resolve, reject) => {
       const wsUrl = toWsMuxUrl(this.options.baseUrl);
-      const origin = new URL(this.options.baseUrl).origin;
-      const headers: Record<string, string> = {
-        Origin: origin,
-        ...(this.options.extraHeaders ?? {}),
-      };
+      // No `Origin` header: browser clients send none, and the harness Host/Origin fence treats
+      // an unexpected Origin as a cross-site request (403).
+      const headers: Record<string, string> = { ...(this.options.extraHeaders ?? {}) };
       if (this.options.cookie) headers.Cookie = this.options.cookie;
       if (this.options.authorization) headers.Authorization = this.options.authorization;
 
@@ -89,6 +98,7 @@ export class DshMuxClient {
       this.ws = ws;
 
       ws.on('open', () => {
+        if (generation !== this.generation) return;
         if (!settled) {
           settled = true;
           resolve();
@@ -96,22 +106,26 @@ export class DshMuxClient {
       });
 
       ws.on('message', (data) => {
+        if (generation !== this.generation) return;
         this.handleSocketMessage(typeof data === 'string' ? data : data.toString('utf8'));
       });
 
       ws.on('error', (err) => {
+        if (generation !== this.generation) return;
         const rpcErr: RpcError = {
           code: 'carrier',
           message: err instanceof Error ? err.message : String(err),
         };
         if (!settled) {
           settled = true;
+          this.openPromise = null;
           reject(err);
         }
         this.failAllStreams(rpcErr, true);
       });
 
       ws.on('close', (code, reasonBuf) => {
+        if (generation !== this.generation) return;
         const reason = reasonBuf?.toString('utf8') || '';
         const rpcErr: RpcError = {
           code: 'carrier',
@@ -122,7 +136,9 @@ export class DshMuxClient {
           reject(new Error(rpcErr.message));
         }
         this.failAllStreams(rpcErr, true);
-        this.options.onSocketClose?.(code, reason);
+        if (this.ws === ws) this.ws = null;
+        this.openPromise = null;
+        this.notifySocketClose(code, reason);
       });
     });
 
@@ -133,7 +149,6 @@ export class DshMuxClient {
     endpoint: string,
     args: Record<string, unknown> = {},
     handlers: LogicalStreamHandlers = {},
-    rawPayloadOverride?: Record<string, unknown>,
   ): LogicalStreamHandle {
     const streamId = `s-${this.nextId++}`;
     const entry: InternalStream = {
@@ -151,7 +166,8 @@ export class DshMuxClient {
     }
 
     this.streams.set(streamId, entry);
-    const payload = rawPayloadOverride ?? { args };
+    // The standard Remote payload shape: `{"args": {…}}` (the same slot a unary call posts).
+    const payload = { args };
     const sent = this.sendRaw({
       type: 'open',
       streamId,
@@ -169,7 +185,7 @@ export class DshMuxClient {
   }
 
   openEventsStream(handlers: LogicalStreamHandlers): LogicalStreamHandle {
-    return this.openStream(REMOTE_EVENT_STREAM_ENDPOINT, {}, handlers, {});
+    return this.openStream(REMOTE_EVENT_STREAM_ENDPOINT, {}, handlers);
   }
 
   sendStreamItem(streamId: string, value: unknown): boolean {
@@ -196,7 +212,9 @@ export class DshMuxClient {
 
   close(): void {
     if (this.closed) return;
+    this.intentionalClose = true;
     this.closed = true;
+    this.openPromise = null;
     const err: RpcError = { code: 'carrier', message: 'remote stream mux closed' };
     this.failAllStreams(err, true);
     try {
@@ -261,16 +279,29 @@ export class DshMuxClient {
     try {
       msg = JSON.parse(raw) as Record<string, unknown>;
     } catch {
+      this.failCarrier('mux socket sent invalid JSON');
       return;
     }
     const type = typeof msg.type === 'string' ? msg.type : '';
     const streamId = typeof msg.streamId === 'string' ? msg.streamId : '';
-    if (!streamId) return;
+
+    if (type !== 'item' && type !== 'end' && type !== 'error') {
+      // The carrier's three message kinds are closed: an unknown type means this client can no
+      // longer account for the socket's state, so fail the generation cleanly instead of
+      // silently dropping frames.
+      this.failCarrier(`unknown remote-stream server message "${type}"`);
+      return;
+    }
+    if (!streamId) {
+      this.failCarrier(`remote-stream "${type}" message carried no streamId`);
+      return;
+    }
 
     if (type === 'item') {
       const entry = this.streams.get(streamId);
       if (entry && !entry.retired) {
-        entry.handlers.onItem?.(msg.value);
+        // A void item omits `value`; treat it as an empty object rather than undefined.
+        entry.handlers.onItem?.(msg.value === undefined ? {} : msg.value);
       }
       return;
     }
@@ -289,5 +320,26 @@ export class DshMuxClient {
       });
       this.retireStream(streamId, { kind: 'error', error: err, carrier: false });
     }
+  }
+
+  /** A protocol/carrier failure on the socket: abort every stream and notify the socket owner. */
+  private failCarrier(message: string): void {
+    const err: RpcError = { code: 'carrier', message };
+    this.failAllStreams(err, true);
+    this.openPromise = null;
+    const ws = this.ws;
+    this.ws = null;
+    try {
+      ws?.close(1002, 'protocol error');
+    } catch {
+      // ignore
+    }
+    this.notifySocketClose(-1, message);
+  }
+
+  private notifySocketClose(code: number, reason: string): void {
+    if (this.intentionalClose || this.closeNotified) return;
+    this.closeNotified = true;
+    this.options.onSocketClose?.(code, reason);
   }
 }

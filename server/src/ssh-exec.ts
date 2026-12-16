@@ -113,12 +113,21 @@ export class HostExecutor {
   }
 
   hasShellAccess(host: HostConfig): boolean {
-    return isLocalExecHost(host) || Boolean(host.sshHost?.trim() || host.fallbackSshHost?.trim());
+    return isLocalExecHost(host) || this.candidateRoutes(host).length > 0;
   }
 
+  /**
+   * Resolve the active SSH destination for a host.
+   * Local hosts return 'local'; remote hosts without any SSH target return ''
+   * (never the DSH HTTP(S) URL, which is not an SSH destination).
+   */
   getActiveRoute(host: HostConfig): string {
     if (isLocalExecHost(host)) return 'local';
-    return this.preferredRoute.get(host.id) ?? host.sshHost ?? host.dshUrl ?? '';
+    const candidates = this.candidateRoutes(host);
+    if (candidates.length === 0) return '';
+    const preferred = this.preferredRoute.get(host.id);
+    if (preferred && candidates.includes(preferred)) return preferred;
+    return candidates[0] ?? '';
   }
 
   getCachedRemoteHome(host: HostConfig): string | undefined {
@@ -159,10 +168,12 @@ export class HostExecutor {
   private candidateRoutes(host: HostConfig): string[] {
     if (isLocalExecHost(host)) return ['local'];
     const routes: string[] = [];
-    const pref = this.preferredRoute.get(host.id);
-    if (pref) routes.push(pref);
-    if (host.sshHost && !routes.includes(host.sshHost)) routes.push(host.sshHost);
-    if (host.fallbackSshHost && !routes.includes(host.fallbackSshHost)) routes.push(host.fallbackSshHost);
+    const pref = this.preferredRoute.get(host.id)?.trim();
+    if (pref && !/^https?:\/\//i.test(pref) && !routes.includes(pref)) routes.push(pref);
+    const sshHost = host.sshHost?.trim();
+    if (sshHost && !routes.includes(sshHost)) routes.push(sshHost);
+    const fallback = host.fallbackSshHost?.trim();
+    if (fallback && !routes.includes(fallback)) routes.push(fallback);
     return routes;
   }
 
@@ -275,6 +286,9 @@ export class HostExecutor {
       return { proc, route: 'local' };
     }
     const target = this.getActiveRoute(host);
+    if (!target) {
+      throw new Error(`Host "${host.name}" has no SSH access configured for shell execution`);
+    }
     const { args, destination } = buildSshTransportArgs(host, target);
     const fullRemoteCmd = `export PATH="$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"; ${remoteCommand}`;
     const proc = spawn('ssh', [...args, '-T', '--', destination, fullRemoteCmd], {

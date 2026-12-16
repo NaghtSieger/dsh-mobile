@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { api } from '../api';
-import { buildPlanProceedPrompt, formatCountdownRemaining } from '../parityHelpers';
+import { buildPlanProceedPrompt } from '../parityHelpers';
 import { useAppStore } from '../store';
 import type { ArtifactSummary, BgTaskItem, GitStatusResult } from '../types';
 import { formatRelativeTime, workspaceBaseName } from '../utils';
@@ -33,11 +33,28 @@ interface SubagentOverviewEntry {
   updatedAt?: string;
 }
 
+function formatCountdownZh(remainingSec?: number): string {
+  if (typeof remainingSec !== 'number' || !Number.isFinite(remainingSec)) return '';
+  const sec = Math.max(0, Math.floor(remainingSec));
+  if (sec <= 0) return '已到期';
+  if (sec < 60) return `剩余 ${sec} 秒`;
+  if (sec < 3600) {
+    const m = Math.floor(sec / 60);
+    const s = Math.floor(sec % 60);
+    return s > 0 ? `剩余 ${m} 分 ${s} 秒` : `剩余 ${m} 分`;
+  }
+  const h = Math.floor(sec / 3600);
+  const m = Math.floor((sec % 3600) / 60);
+  return `剩余 ${h} 小时 ${String(m).padStart(2, '0')} 分`;
+}
+
 export function OverviewSheet({ open = true, onClose }: OverviewSheetProps = {}) {
   const {
     hosts,
+    hostStates,
     sessions,
     activeSession,
+    subagentsBySession,
     tasksBySession,
     reviewComments,
     clearReviewComments,
@@ -60,16 +77,25 @@ export function OverviewSheet({ open = true, onClose }: OverviewSheetProps = {})
   const hostId = activeSession?.hostId || hosts[0]?.id || 'local';
   const workspace = activeSession?.workspace || hosts[0]?.defaultWorkspaces?.[0] || '~';
   const sessionId = activeSession?.id || '';
+  const hostNeedsSsh = useMemo(() => {
+    const hs = hostStates[hostId];
+    if (hs?.hasShellAccess === false) return true;
+    const h = hosts.find((x) => x.id === hostId);
+    if (!h) return false;
+    if (h.kind === 'local' || h.kind === 'ssh') return false;
+    return !h.sshHost?.trim() && !h.fallbackSshHost?.trim();
+  }, [hostStates, hostId, hosts]);
 
   const [artifacts, setArtifacts] = useState<ArtifactSummary[]>([]);
   const [gitStatus, setGitStatus] = useState<GitStatusResult | null>(null);
+  const [gitError, setGitError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [expandedTaskLogs, setExpandedTaskLogs] = useState<Record<string, boolean>>({});
   const [taskInputs, setTaskInputs] = useState<Record<string, string>>({});
-  const [nowMs, setNowMs] = useState(() => Date.now());
 
   const reloadOverviewData = useCallback(async () => {
     setLoading(true);
+    setGitError(null);
     try {
       await Promise.all([
         sessionId
@@ -90,8 +116,14 @@ export function OverviewSheet({ open = true, onClose }: OverviewSheetProps = {})
         workspace
           ? api
               .gitStatus(hostId, workspace)
-              .then((st) => setGitStatus(st))
-              .catch(() => setGitStatus(null))
+              .then((st) => {
+                setGitStatus(st);
+                setGitError(null);
+              })
+              .catch((err) => {
+                setGitStatus(null);
+                setGitError(err instanceof Error ? err.message : '读取 Git 状态失败');
+              })
           : Promise.resolve(setGitStatus(null)),
         sessionId ? refreshSessionTasks(sessionId).catch(() => []) : Promise.resolve([]),
       ]);
@@ -104,12 +136,6 @@ export function OverviewSheet({ open = true, onClose }: OverviewSheetProps = {})
     if (!open) return;
     void reloadOverviewData();
   }, [open, reloadOverviewData]);
-
-  useEffect(() => {
-    if (!open) return;
-    const id = window.setInterval(() => setNowMs(Date.now()), 1000);
-    return () => window.clearInterval(id);
-  }, [open]);
 
   const subagents = useMemo<SubagentOverviewEntry[]>(() => {
     if (!activeSession) return [];
@@ -142,6 +168,33 @@ export function OverviewSheet({ open = true, onClose }: OverviewSheetProps = {})
       }
     }
 
+    // 1b. DSH native subagent tree projection
+    const tree = subagentsBySession[activeSession.id] ?? activeSession.subagents ?? null;
+    for (const node of tree?.nodes || []) {
+      const key = node.childSessionId || node.id;
+      if (!key) continue;
+      const existing = map.get(key);
+      const nodeStatus: SubagentOverviewEntry['status'] =
+        node.status === 'running'
+          ? 'working'
+          : node.status === 'completed'
+            ? 'done'
+            : node.status === 'inactive'
+              ? 'blocked'
+              : 'error';
+      map.set(key, {
+        id: existing?.id || node.childSessionId || node.id,
+        rawId: key,
+        role: node.name || existing?.role || 'Subagent',
+        model: node.model || existing?.model,
+        status:
+          existing?.status === 'working' || existing?.status === 'blocked'
+            ? existing.status
+            : nodeStatus,
+        updatedAt: node.updatedAt || existing?.updatedAt,
+      });
+    }
+
     // 2. Trajectory invoke_subagent tool steps
     for (const msg of activeSession.messages || []) {
       for (const tool of msg.tools || []) {
@@ -164,7 +217,7 @@ export function OverviewSheet({ open = true, onClose }: OverviewSheetProps = {})
     }
 
     return Array.from(map.values());
-  }, [activeSession, sessions]);
+  }, [activeSession, sessions, subagentsBySession]);
 
   const tasks: BgTaskItem[] = sessionId ? tasksBySession[sessionId] || [] : [];
 
@@ -252,7 +305,11 @@ export function OverviewSheet({ open = true, onClose }: OverviewSheetProps = {})
                 {artifacts.map((art) => {
                   const artKey = art.relPath || art.name;
                   const summary = art.summary || art.metadata?.summary;
-                  const needsFeedback = Boolean(art.requestFeedback ?? art.metadata?.requestFeedback);
+                  const needsFeedback =
+                    Boolean(art.requestFeedback ?? art.metadata?.requestFeedback) ||
+                    art.kind === 'plan' ||
+                    artKey === '__plan__.md' ||
+                    /(^|\/)plan\.md$/i.test(artKey);
                   const commentCount = reviewComments.filter(
                     (c) => c.targetType === 'artifact' && c.path === artKey,
                   ).length;
@@ -287,13 +344,23 @@ export function OverviewSheet({ open = true, onClose }: OverviewSheetProps = {})
                         <button
                           type="button"
                           onClick={() => {
-                            const prompt = buildPlanProceedPrompt(artKey, reviewComments);
-                            void sendPrompt(activeSession.id, prompt, undefined, undefined, {
-                              exitPlanMode: true,
-                            });
-                            if (reviewComments.length > 0) clearReviewComments();
-                            showToast('已触发 Proceed 执行计划');
-                            handleClose();
+                            if (!activeSession) return;
+                            void (async () => {
+                              try {
+                                const prompt = buildPlanProceedPrompt(artKey, reviewComments);
+                                await sendPrompt(activeSession.id, prompt, undefined, undefined, {
+                                  exitPlanMode: true,
+                                });
+                                if (reviewComments.length > 0) clearReviewComments();
+                                showToast('已触发 Proceed 执行计划');
+                                handleClose();
+                              } catch (err) {
+                                showToast(
+                                  err instanceof Error ? err.message : '发送 Proceed 指令失败',
+                                  'error',
+                                );
+                              }
+                            })();
                           }}
                           className="g-cta h-7 px-2.5 text-[10.5px] font-semibold flex items-center gap-1 shrink-0"
                         >
@@ -338,7 +405,21 @@ export function OverviewSheet({ open = true, onClose }: OverviewSheetProps = {})
               )}
             </div>
 
-            {!gitStatus?.isRepo ? (
+            {hostNeedsSsh || gitError ? (
+              <div
+                className="g-card r-sm p-3.5 text-center text-[12px] space-y-1"
+                style={{ borderColor: 'var(--g-ochre)' }}
+              >
+                <div className="g-ochre font-medium">
+                  {hostNeedsSsh
+                    ? '当前 DSH 远端节点未配置 SSH，Git 壳层操作需配置 SSH 回退地址'
+                    : '读取 Git 状态失败'}
+                </div>
+                {!hostNeedsSsh && gitError && (
+                  <div className="text-[11px] font-mono g-ink-3 break-words">{gitError}</div>
+                )}
+              </div>
+            ) : !gitStatus?.isRepo ? (
               <div className="g-card r-sm p-3.5 text-center text-[12px] g-ink-3">
                 当前工作区 ({workspaceBaseName(workspace)}) 未检测到 Git 仓库
               </div>
@@ -386,13 +467,15 @@ export function OverviewSheet({ open = true, onClose }: OverviewSheetProps = {})
                 <IconSpark className="w-3.5 h-3.5 g-cyan" />
                 <span>子代理协作 · Subagents ({subagents.length})</span>
               </span>
-              {activeSession?.hasSwarm && (
+              {(activeSession?.hasSwarm ||
+                subagents.length > 0 ||
+                (subagentsBySession[activeSession?.id || '']?.nodes?.length || 0) > 0) && (
                 <button
                   type="button"
                   onClick={() => setOverlay('swarm')}
                   className="g-cyan hover:underline"
                 >
-                  打开 Swarm 面板 →
+                  打开子代理面板 →
                 </button>
               )}
             </div>
@@ -481,14 +564,14 @@ export function OverviewSheet({ open = true, onClose }: OverviewSheetProps = {})
 
             {tasks.length === 0 ? (
               <div className="g-card r-sm p-3.5 text-center text-[12px] g-ink-3">
-                当前会话暂无活跃后台命令或定时唤醒任务
+                当前会话暂无活跃的 DSH 后台任务或定时计划
               </div>
             ) : (
               <div className="g-card r-sm divide-y divide-[var(--g-rule)] overflow-hidden">
                 {tasks.map((task) => {
                   const countdown =
                     task.kind === 'timer' || task.kind === 'cron'
-                      ? formatCountdownRemaining(task.remainingSec, undefined, nowMs)
+                      ? formatCountdownZh(task.remainingSec)
                       : '';
                   const showLog = Boolean(expandedTaskLogs[task.id]);
 
@@ -530,7 +613,7 @@ export function OverviewSheet({ open = true, onClose }: OverviewSheetProps = {})
                               style={{ background: 'var(--g-red)' }}
                             >
                               <IconStop className="w-2.5 h-2.5" />
-                              <span>Kill</span>
+                              <span>终止</span>
                             </button>
                           ) : (
                             <span className="text-[10px] g-ink-4 uppercase">{task.status}</span>
@@ -544,10 +627,9 @@ export function OverviewSheet({ open = true, onClose }: OverviewSheetProps = {})
                         </pre>
                       )}
 
-                      {showLog &&
-                        task.status === 'running' &&
+                      {task.status === 'running' &&
                         sessionId &&
-                        task.canSendInput !== false &&
+                        task.canSendInput === true &&
                         task.kind !== 'timer' && (
                           <form
                             onSubmit={(e) => {
@@ -563,7 +645,7 @@ export function OverviewSheet({ open = true, onClose }: OverviewSheetProps = {})
                               type="text"
                               value={taskInputs[task.id] || ''}
                               onChange={(e) => setTaskInputs((p) => ({ ...p, [task.id]: e.target.value }))}
-                              placeholder="写入任务 stdin..."
+                              placeholder="向后台任务标准输入发送内容..."
                               className="flex-1 h-7 px-2 rounded bg-[var(--g-glass-card)] border g-rule text-[11px] g-ink-1 outline-none"
                             />
                             <button type="submit" className="g-cta h-7 px-2.5 text-[10.5px]">

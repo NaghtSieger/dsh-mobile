@@ -41,6 +41,18 @@ export const TurnNavigatorBar: React.FC<TurnNavigatorBarProps> = ({
     }
   }, [open, tab, focusNonce]);
 
+  useEffect(() => {
+    if (!open) return;
+    const onKeyDown = (ev: KeyboardEvent) => {
+      if (ev.key === 'Escape') {
+        ev.preventDefault();
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [open, onClose]);
+
   const turns = useMemo(() => extractConversationTurns(messages), [messages]);
   const matches = useMemo(() => findConversationMatches(messages, query), [messages, query]);
 
@@ -63,7 +75,7 @@ export const TurnNavigatorBar: React.FC<TurnNavigatorBarProps> = ({
             <button
               type="button"
               onClick={() => setTab('turns')}
-              className={`h-7 px-2 text-[11px] font-mono flex items-center gap-1 ${
+              className={`min-h-[34px] px-2.5 text-[11px] font-mono flex items-center gap-1 ${
                 tab === 'turns' ? 'g-card-2 g-cyan font-semibold' : 'g-ink-3'
               }`}
             >
@@ -73,7 +85,7 @@ export const TurnNavigatorBar: React.FC<TurnNavigatorBarProps> = ({
             <button
               type="button"
               onClick={() => setTab('search')}
-              className={`h-7 px-2 text-[11px] font-mono flex items-center gap-1 ${
+              className={`min-h-[34px] px-2.5 text-[11px] font-mono flex items-center gap-1 ${
                 tab === 'search' ? 'g-card-2 g-cyan font-semibold' : 'g-ink-3'
               }`}
             >
@@ -103,7 +115,7 @@ export const TurnNavigatorBar: React.FC<TurnNavigatorBarProps> = ({
                 }}
                 placeholder="在当前会话中搜索..."
                 autoFocus
-                className="flex-1 min-w-0 h-7 px-2.5 r-xs bg-[var(--g-glass-card)] border g-rule-2 text-[12px] g-ink-1 outline-none focus:border-[var(--g-cyan-ring)]"
+                className="flex-1 min-w-0 h-8 px-2.5 r-xs bg-[var(--g-glass-card)] border g-rule-2 text-[12px] g-ink-1 outline-none focus:border-[var(--g-cyan-ring)]"
               />
               {matches.length > 0 && (
                 <span className="text-[10.5px] font-mono g-cyan tabular-nums shrink-0">
@@ -115,7 +127,7 @@ export const TurnNavigatorBar: React.FC<TurnNavigatorBarProps> = ({
                 disabled={matches.length === 0}
                 onClick={() => stepMatch(-1)}
                 aria-label="上一处匹配"
-                className="g-ghost w-7 h-7 flex items-center justify-center disabled:opacity-35"
+                className="g-ghost min-w-[34px] min-h-[34px] flex items-center justify-center disabled:opacity-35"
               >
                 <IconChevDown className="rotate-180" />
               </button>
@@ -124,7 +136,7 @@ export const TurnNavigatorBar: React.FC<TurnNavigatorBarProps> = ({
                 disabled={matches.length === 0}
                 onClick={() => stepMatch(1)}
                 aria-label="下一处匹配"
-                className="g-ghost w-7 h-7 flex items-center justify-center disabled:opacity-35"
+                className="g-ghost min-w-[34px] min-h-[34px] flex items-center justify-center disabled:opacity-35"
               >
                 <IconChevDown />
               </button>
@@ -144,7 +156,7 @@ export const TurnNavigatorBar: React.FC<TurnNavigatorBarProps> = ({
             type="button"
             aria-label="关闭对话导航"
             onClick={onClose}
-            className="g-ghost w-7 h-7 flex items-center justify-center g-ink-3 shrink-0"
+            className="g-ghost min-w-[34px] min-h-[34px] flex items-center justify-center g-ink-3 shrink-0"
           >
             <IconClose className="w-3.5 h-3.5" />
           </button>
@@ -186,7 +198,7 @@ export const TurnNavigatorBar: React.FC<TurnNavigatorBarProps> = ({
             onClick={() => onJumpToMessage(activeMatch.messageId)}
             className="w-full px-2.5 py-1.5 r-sm g-card text-left text-[11.5px] g-ink-2 truncate hover:border-[var(--g-cyan-ring)]"
           >
-            <span className="font-mono g-cyan mr-1.5">[{activeMatch.role === 'user' ? 'REQ' : 'AGY'}]</span>
+            <span className="font-mono g-cyan mr-1.5">[{activeMatch.role === 'user' ? 'REQ' : '助手'}]</span>
             {activeMatch.snippet}
           </button>
         )}
@@ -195,7 +207,7 @@ export const TurnNavigatorBar: React.FC<TurnNavigatorBarProps> = ({
   );
 };
 
-/** Official AGY Right-Edge Visual Conversation Turn Rail with Hover Previews (CHAT-10) */
+/** ENDLINK Right-Edge Visual Conversation Turn Rail with Hover Previews (CHAT-10) */
 export const TurnRail: React.FC<{
   messages: ChatMessage[];
   activeTurnIndex: number;

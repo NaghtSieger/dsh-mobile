@@ -7,7 +7,7 @@ export const GitSheet: React.FC = () => {
   useEffect(() => {
     setAuxTab('git');
   }, [setAuxTab]);
-  return <AuxPaneSheet forcedCloseAriaLabel="关闭 Git 变更" forcedTab="git" />;
+  return <AuxPaneSheet forcedCloseAriaLabel="关闭 Git 变更面板" forcedTab="git" />;
 };
 
 export default GitSheet;

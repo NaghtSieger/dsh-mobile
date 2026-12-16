@@ -88,7 +88,6 @@ export class DshSessionSync {
                 r.matchedIn === 'title' || r.matchedIn === 'user' || r.matchedIn === 'assistant'
                   ? r.matchedIn
                   : 'assistant',
-              stepIndex: typeof r.seq === 'number' ? r.seq : undefined,
               updatedAt:
                 typeof r.updatedAt === 'number'
                   ? new Date(r.updatedAt).toISOString()
@@ -103,14 +102,14 @@ export class DshSessionSync {
 
     // Also include local in-memory title/workspace matches as instant fallback
     const lowerQ = q.toLowerCase();
-    const seen = new Set(results.map((r) => `${r.sessionId}:${r.stepIndex ?? ''}`));
+    const seen = new Set(results.map((r) => r.sessionId));
     for (const sess of this.gateway.getSessions()) {
       if (hostId && sess.hostId !== hostId) continue;
       if (
         sess.title.toLowerCase().includes(lowerQ) ||
         sess.workspace.toLowerCase().includes(lowerQ)
       ) {
-        const key = `${sess.id}:`;
+        const key = sess.id;
         if (!seen.has(key)) {
           seen.add(key);
           results.push({

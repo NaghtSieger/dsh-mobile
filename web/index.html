@@ -13,18 +13,33 @@
     <meta name="mobile-web-app-capable" content="yes" />
     <meta name="format-detection" content="telephone=no" />
     <title>ENDLINK · DeepSeek Harness</title>
-    <link rel="manifest" href="./manifest.webmanifest?v=3" />
-    <link id="endlink-favicon" rel="icon" type="image/png" sizes="192x192" href="./icons/icon-dark-192.png?v=3" />
-    <link rel="apple-touch-icon" sizes="180x180" href="./icons/apple-touch-icon-dark.png?v=3" />
+    <link rel="manifest" href="./manifest.webmanifest?v=4" />
+    <link id="endlink-favicon" rel="icon" type="image/png" sizes="192x192" href="./icons/icon-dark-192.png?v=4" />
+    <link rel="apple-touch-icon" sizes="180x180" href="./icons/apple-touch-icon-dark.png?v=4" />
     <script>
       (function () {
         try {
-          var raw = localStorage.getItem('dsh_mobile_prefs_v1') || localStorage.getItem('agy_mobile_prefs_v1');
+          var raw =
+            localStorage.getItem('dsh_mobile_prefs_v1') || localStorage.getItem('agy_mobile_prefs_v1');
           var prefs = raw ? JSON.parse(raw) : {};
-          var theme = prefs.theme || 'terminal';
+          if (raw && !localStorage.getItem('dsh_mobile_prefs_v1')) {
+            try {
+              localStorage.setItem('dsh_mobile_prefs_v1', raw);
+              localStorage.removeItem('agy_mobile_prefs_v1');
+            } catch (_) {}
+          }
+          var isLightSys = window.matchMedia && window.matchMedia('(prefers-color-scheme: light)').matches;
+          if (prefs.lightColorScheme === 'agy-light') prefs.lightColorScheme = 'dsh-light';
+          if (prefs.darkColorScheme === 'agy-dark') prefs.darkColorScheme = 'dsh-dark';
+          if (prefs.theme === 'agy-dark') prefs.theme = 'dsh-dark';
+          if (prefs.theme === 'agy-light') prefs.theme = 'dsh-light';
+          var theme =
+            prefs.theme ||
+            (isLightSys
+              ? prefs.lightColorScheme || 'archive'
+              : prefs.darkColorScheme || 'terminal');
           if (theme === 'agy-dark') theme = 'dsh-dark';
           if (theme === 'agy-light') theme = 'dsh-light';
-          var isLightSys = window.matchMedia && window.matchMedia('(prefers-color-scheme: light)').matches;
           if (theme === 'system') {
             var lc = prefs.lightColorScheme === 'agy-light' ? 'dsh-light' : (prefs.lightColorScheme || 'archive');
             var dc = prefs.darkColorScheme === 'agy-dark' ? 'dsh-dark' : (prefs.darkColorScheme || 'terminal');
@@ -44,7 +59,16 @@
           var meta = document.querySelector('meta[name="theme-color"]');
           if (meta) meta.setAttribute('content', p.chrome);
           var fav = document.getElementById('endlink-favicon');
-          if (fav) fav.setAttribute('href', p.scheme === 'light' ? './icons/icon-light-192.png?v=3' : './icons/icon-dark-192.png?v=3');
+          if (fav) fav.setAttribute('href', p.scheme === 'light' ? './icons/icon-light-192.png?v=4' : './icons/icon-dark-192.png?v=4');
+          // Apply body background/ink synchronously (before body paints) to avoid a dark flash on light themes.
+          var paint = document.createElement('style');
+          paint.textContent =
+            'html,body{background-color:' +
+            p.canvas +
+            ';color:' +
+            p.ink +
+            ';}';
+          document.head.appendChild(paint);
           document.addEventListener('DOMContentLoaded', function () {
             if (document.body) {
               document.body.style.backgroundColor = p.canvas;
@@ -55,7 +79,7 @@
       })();
     </script>
   </head>
-  <body class="m-0 p-0 bg-[#07090d] text-[#f4f7fb] antialiased">
+  <body class="m-0 p-0 antialiased">
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>

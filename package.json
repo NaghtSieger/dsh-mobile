@@ -3,6 +3,9 @@
   "version": "1.0.0",
   "private": true,
   "type": "module",
+  "engines": {
+    "node": ">=22.0.0"
+  },
   "scripts": {
     "dev:server": "tsx watch server/src/index.ts",
     "start": "node server/dist/index.js",
@@ -10,7 +13,9 @@
     "build:server": "tsc -p server/tsconfig.json && node -e \"require('fs').writeFileSync('server/dist/index.js', 'import \\'./server/src/index.js\\';\\n')\"",
     "build:web": "npm --prefix web run build",
     "build": "npm run build:server && npm run build:web",
-    "test": "node --test server/test/*.test.mjs"
+    "pretest": "npm run build:server",
+    "test": "node --test server/test/*.test.mjs",
+    "test:all": "npm run typecheck && npm --prefix web run typecheck && npm test && npm --prefix web test"
   },
   "dependencies": {
     "@capacitor/android": "^8.6.3",

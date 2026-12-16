@@ -465,6 +465,62 @@ test('partitionGitFiles, paginateItems, rewritePreviewUrlForHost, aggregateA2uiD
   assert.equal(formatCountdownRemaining(0), '已到期');
 });
 
+test('aggregateA2uiDockSurfaces recognizes DSH placement dock as well as legacy aux_pane and a2ui_dock', () => {
+  const cards: A2UICardData[] = [
+    {
+      id: 'dock-1',
+      toolName: 'a2ui_render',
+      renderer: 'core',
+      surfaceId: 'dsh-dock',
+      placement: 'dock',
+      payload: { mode: 'dock' },
+      createdAt: '2026-12-07T00:00:00Z',
+    },
+    {
+      id: 'aux-1',
+      toolName: 'a2ui_render',
+      renderer: 'core',
+      surfaceId: 'legacy-aux',
+      placement: 'aux_pane',
+      payload: { mode: 'aux' },
+      createdAt: '2026-12-07T00:00:01Z',
+    },
+    {
+      id: 'inline-1',
+      toolName: 'a2ui_render',
+      renderer: 'core',
+      surfaceId: 'inline-answer',
+      placement: 'answer',
+      payload: { mode: 'answer' },
+      createdAt: '2026-12-07T00:00:02Z',
+    },
+    {
+      id: 'dock-update',
+      toolName: 'a2ui_render',
+      renderer: 'app',
+      surfaceId: 'dsh-dock',
+      placement: 'dock',
+      update: true,
+      payload: { status: 'updated' },
+      createdAt: '2026-12-07T00:00:03Z',
+    },
+  ];
+
+  const docked = aggregateA2uiDockSurfaces(cards);
+  assert.deepEqual(
+    docked.map((card) => card.surfaceId).sort(),
+    ['dsh-dock', 'legacy-aux'],
+  );
+  const dockSurface = docked.find((card) => card.surfaceId === 'dsh-dock')!;
+  assert.deepEqual(dockSurface.payload, { mode: 'dock', status: 'updated' });
+  assert.equal(dockSurface.renderer, 'app');
+  assert.equal(dockSurface.placement, 'aux_pane');
+  assert.equal(
+    docked.some((card) => card.surfaceId === 'inline-answer'),
+    false,
+  );
+});
+
 test('buildBrowserPreviewWsUrl binds sessionId and prefers ticket over master token', () => {
   // BrowserPreview WS URL includes sessionId and prefers ticket over master token
   const wsUrl = buildBrowserPreviewWsUrl(
@@ -485,7 +541,7 @@ test('buildBrowserPreviewWsUrl binds sessionId and prefers ticket over master to
 
 test('fuzzyFilterCommandPalette, matchGlobalShortcut, and shouldSendOnKeyDown handle shortcuts and send strategies', () => {
   const entries = [
-    { id: 'conv-1', kind: 'session' as const, title: 'Fix Auth Flow', subtitle: 'Mac · agy-mobile' },
+    { id: 'conv-1', kind: 'session' as const, title: 'Fix Auth Flow', subtitle: 'Mac · ENDLINK' },
     { id: 'cmd-plan', kind: 'command' as const, title: '/plan', subtitle: 'Plan mode' },
     { id: 'act-new', kind: 'action' as const, title: '新建会话', subtitle: 'New Session' },
   ];

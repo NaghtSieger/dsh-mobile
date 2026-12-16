@@ -38,6 +38,21 @@ function stripAnsiCodes(input: string): string {
     .replace(/\r/g, '\n');
 }
 
+type TerminalStatus = 'connecting' | 'connected' | 'closed' | 'error';
+
+const TERMINAL_STATUS_LABEL: Record<TerminalStatus, string> = {
+  connecting: '连接中',
+  connected: '已连接',
+  closed: '已断开',
+  error: '连接异常',
+};
+
+function terminalStatusColor(status: TerminalStatus): string {
+  if (status === 'connected') return 'var(--g-green)';
+  if (status === 'error' || status === 'closed') return 'var(--g-red)';
+  return 'var(--g-ochre)';
+}
+
 function getXtermTheme(themeMode: ThemeMode): ITheme {
   const resolved = resolveEffectiveLightDark(themeMode);
   if (resolved === 'light') {
@@ -104,7 +119,10 @@ interface SingleXtermPaneProps {
   onFocusPane: () => void;
   onClosePane?: () => void;
   onMetaUpdate?: (tabId: string, meta: { cwd?: string; title?: string }) => void;
-  onStatusChange?: (status: 'connecting' | 'connected' | 'closed' | 'error') => void;
+  onStatusChange?: (status: TerminalStatus) => void;
+  /** Bump to force a fresh WebSocket / terminal remount (one-tap reconnect). */
+  reconnectToken?: number;
+  onReconnect?: () => void;
 }
 
 const SingleXtermPane = React.forwardRef<XtermPaneHandle, SingleXtermPaneProps>(
@@ -122,6 +140,8 @@ const SingleXtermPane = React.forwardRef<XtermPaneHandle, SingleXtermPaneProps>(
       onClosePane,
       onMetaUpdate,
       onStatusChange,
+      reconnectToken = 0,
+      onReconnect,
     },
     ref,
   ) => {
@@ -134,7 +154,7 @@ const SingleXtermPane = React.forwardRef<XtermPaneHandle, SingleXtermPaneProps>(
       cwd: tab.cwd,
       title: tab.title,
     });
-    const [status, setStatus] = useState<'connecting' | 'connected' | 'closed' | 'error'>('connecting');
+    const [status, setStatus] = useState<TerminalStatus>('connecting');
 
     useImperativeHandle(
       ref,
@@ -162,6 +182,8 @@ const SingleXtermPane = React.forwardRef<XtermPaneHandle, SingleXtermPaneProps>(
       let disposed = false;
       plainTailRef.current = '';
       setLiveMeta({ cwd: tab.cwd, title: tab.title });
+      setStatus('connecting');
+      onStatusChange?.('connecting');
 
       const term = new Terminal({
         allowProposedApi: true,
@@ -305,7 +327,7 @@ const SingleXtermPane = React.forwardRef<XtermPaneHandle, SingleXtermPaneProps>(
         termRef.current = null;
         fitRef.current = null;
       };
-    }, [tab.id, conn.serverUrl, conn.token]);
+    }, [tab.id, conn.serverUrl, conn.token, reconnectToken]);
 
     // Live theme sync without reconnecting PTY
     useEffect(() => {
@@ -326,14 +348,7 @@ const SingleXtermPane = React.forwardRef<XtermPaneHandle, SingleXtermPaneProps>(
             <div className="flex items-center gap-1.5 min-w-0">
               <span
                 className="w-1.5 h-1.5 rounded-full shrink-0"
-                style={{
-                  background:
-                    status === 'connected'
-                      ? 'var(--g-green)'
-                      : status === 'error'
-                        ? 'var(--g-red)'
-                        : 'var(--g-ochre)',
-                }}
+                style={{ background: terminalStatusColor(status) }}
               />
               <span className={focused ? 'g-cyan font-semibold truncate' : 'g-ink-2 truncate'}>
                 {liveMeta.title || tab.title}
@@ -341,7 +356,25 @@ const SingleXtermPane = React.forwardRef<XtermPaneHandle, SingleXtermPaneProps>(
               {liveMeta.cwd && <span className="g-ink-4 truncate">· {liveMeta.cwd}</span>}
             </div>
             <div className="flex items-center gap-1 shrink-0">
-              <span className="g-ink-4">{status}</span>
+              <span
+                className="g-ink-4"
+                style={status === 'error' || status === 'closed' ? { color: 'var(--g-red)' } : undefined}
+              >
+                {TERMINAL_STATUS_LABEL[status]}
+              </span>
+              {onReconnect && (status === 'closed' || status === 'error') && (
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onReconnect();
+                  }}
+                  title="重新连接终端"
+                  className="g-card h-5 px-1.5 r-xs text-[9.5px] font-mono g-cyan"
+                >
+                  重连
+                </button>
+              )}
               {onClosePane && (
                 <button
                   type="button"
@@ -387,7 +420,9 @@ export function XtermTerminal({
   const primaryRef = useRef<XtermPaneHandle | null>(null);
   const splitRef = useRef<XtermPaneHandle | null>(null);
   const [focusedSlot, setFocusedSlot] = useState<'primary' | 'split'>('primary');
-  const [primaryStatus, setPrimaryStatus] = useState<'connecting' | 'connected' | 'closed' | 'error'>('closed');
+  const [primaryStatus, setPrimaryStatus] = useState<TerminalStatus>('closed');
+  const [reconnectNonce, setReconnectNonce] = useState(0);
+  const requestReconnect = useCallback(() => setReconnectNonce((n) => n + 1), []);
 
   const [stickyCtrl, setStickyCtrl] = useState(false);
   const [stickyAlt, setStickyAlt] = useState(false);
@@ -509,6 +544,8 @@ export function XtermTerminal({
           onFocusPane={() => setFocusedSlot('primary')}
           onMetaUpdate={onMetaUpdate}
           onStatusChange={setPrimaryStatus}
+          reconnectToken={reconnectNonce}
+          onReconnect={requestReconnect}
         />
 
         {hasSplit && splitTab && (
@@ -525,6 +562,8 @@ export function XtermTerminal({
             onFocusPane={() => setFocusedSlot('split')}
             onClosePane={onCloseSplit}
             onMetaUpdate={onMetaUpdate}
+            reconnectToken={reconnectNonce}
+            onReconnect={requestReconnect}
           />
         )}
       </div>
@@ -717,7 +756,27 @@ export function XtermTerminal({
             </button>
           )}
           {!hasSplit && (
-            <span className="text-[10px] font-mono g-ink-4 ml-auto shrink-0">{primaryStatus}</span>
+            <span className="ml-auto flex items-center gap-1.5 shrink-0">
+              <span
+                className="text-[10px] font-mono"
+                style={
+                  primaryStatus === 'error' || primaryStatus === 'closed'
+                    ? { color: 'var(--g-red)' }
+                    : { color: 'var(--g-ink-4)' }
+                }
+              >
+                {TERMINAL_STATUS_LABEL[primaryStatus]}
+              </span>
+              {(primaryStatus === 'closed' || primaryStatus === 'error') && (
+                <button
+                  type="button"
+                  onClick={() => requestReconnect()}
+                  className="g-card h-6 px-2 r-xs text-[10px] font-mono g-cyan shrink-0"
+                >
+                  重连
+                </button>
+              )}
+            </span>
           )}
         </div>
       </div>

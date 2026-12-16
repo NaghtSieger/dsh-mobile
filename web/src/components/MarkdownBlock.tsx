@@ -1,4 +1,4 @@
-import React, { useCallback, useMemo, useRef } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef } from 'react';
 import { useAppStore } from '../store';
 import { parseMarkdownWithCodeBlocks, type ParsedMarkdownSegment } from '../utils';
 import {
@@ -18,6 +18,58 @@ interface MarkdownBlockProps {
   onCopied?: (msg: string) => void;
 }
 
+const MEME_STYLE_ID = 'endlink-meme-styles';
+const MEME_STYLE_CSS = `
+.dsh-meme,
+.agy-md img[data-dsh-meme] {
+  display: inline-block !important;
+  width: auto !important;
+  height: auto !important;
+  max-width: min(100%, 168px) !important;
+  max-height: 168px !important;
+  object-fit: contain;
+  border: none !important;
+  border-radius: 10px !important;
+  background: transparent !important;
+  margin: 4px 2px !important;
+  vertical-align: middle;
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.16);
+}
+.dsh-meme-fallback,
+[data-dsh-meme-fallback] {
+  display: inline-flex !important;
+  align-items: center;
+  gap: 4px;
+  max-width: 100%;
+  padding: 3px 8px;
+  margin: 2px;
+  border: 1px solid var(--g-rule-2, rgba(128, 128, 128, 0.25));
+  border-radius: 999px;
+  background: var(--g-glass-card-2, rgba(128, 128, 128, 0.12));
+  color: var(--g-ink-2, inherit);
+  font-size: 11.5px;
+  line-height: 1.4;
+  vertical-align: middle;
+  word-break: break-word;
+}
+@media (min-width: 768px) {
+  .dsh-meme,
+  .agy-md img[data-dsh-meme] {
+    max-width: min(100%, 220px) !important;
+    max-height: 220px !important;
+  }
+}
+`;
+
+function ensureMemeStyles(): void {
+  if (typeof document === 'undefined') return;
+  if (document.getElementById(MEME_STYLE_ID)) return;
+  const style = document.createElement('style');
+  style.id = MEME_STYLE_ID;
+  style.textContent = MEME_STYLE_CSS;
+  document.head.appendChild(style);
+}
+
 export const MarkdownBlock: React.FC<MarkdownBlockProps> = ({
   text,
   hostId,
@@ -27,11 +79,52 @@ export const MarkdownBlock: React.FC<MarkdownBlockProps> = ({
 }) => {
   const { openAppLink } = useAppStore();
   const containerRef = useRef<HTMLDivElement | null>(null);
-
   const segments = useMemo(
     () => parseMarkdownWithCodeBlocks(text, hostId, serverUrl, token),
     [text, hostId, serverUrl, token],
   );
+
+  useEffect(() => {
+    ensureMemeStyles();
+  }, []);
+
+  // Replace failed `[表情: ...]` images with a crisp text fallback pill.
+  useEffect(() => {
+    const root = containerRef.current;
+    if (!root) return;
+    const replaceWithFallback = (img: HTMLImageElement) => {
+      if (!img.isConnected) return;
+      const caption =
+        img.getAttribute('data-dsh-meme') ||
+        img.getAttribute('alt') ||
+        img.getAttribute('title') ||
+        '表情';
+      const fallback = document.createElement('span');
+      fallback.className = 'dsh-meme-fallback';
+      fallback.setAttribute('data-dsh-meme-fallback', caption);
+      fallback.setAttribute('title', caption);
+      fallback.textContent = `🐾 ${caption}`;
+      img.replaceWith(fallback);
+    };
+    const onError = (event: Event) => {
+      const target = event.target;
+      if (!(target instanceof HTMLImageElement)) return;
+      if (!target.classList.contains('dsh-meme') && !target.hasAttribute('data-dsh-meme')) return;
+      replaceWithFallback(target);
+    };
+    root.addEventListener('error', onError, true);
+    // Catch images that already failed before the listener attached.
+    root.querySelectorAll<HTMLImageElement>('img.dsh-meme, img[data-dsh-meme]').forEach((img) => {
+      if (
+        img.complete &&
+        img.naturalWidth === 0 &&
+        img.getAttribute('loading') !== 'lazy'
+      ) {
+        replaceWithFallback(img);
+      }
+    });
+    return () => root.removeEventListener('error', onError, true);
+  }, [segments]);
 
   const handleContainerClick = useCallback(
     (e: React.MouseEvent<HTMLDivElement>) => {
@@ -60,8 +153,8 @@ export const MarkdownBlock: React.FC<MarkdownBlockProps> = ({
         return;
       }
 
-      // 2. Route file://, conversation://, sidecar://, customization:// through unified openAppLink
-      if (/^(?:file|conversation|sidecar|customization):\/\//i.test(rawHref)) {
+      // 2. Route file://, conversation://, sidecar://, customization://, dshmobile:// through unified openAppLink
+      if (/^(?:file|conversation|sidecar|customization|dshmobile):\/\//i.test(rawHref)) {
         e.preventDefault();
         e.stopPropagation();
         const normalizedHref = /^file:\/\//i.test(rawHref)

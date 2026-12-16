@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { useAppStore } from '../store';
-import type { SwarmBoardMessage, SwarmMemberInfo, SwarmReelFrame } from '../types';
+import type { SwarmBoardMessage, SwarmReelFrame } from '../types';
 import { buildMediaUrl, formatCompactModelLabel } from '../utils';
 import { ResponsiveSheet } from './ui/ResponsiveSheet';
 import {
@@ -16,6 +16,37 @@ import {
 import { MarkdownBlock } from './MarkdownBlock';
 
 type SwarmTab = 'overview' | 'board' | 'roster' | 'reel';
+
+interface SubagentRosterItem {
+  key: string;
+  name: string;
+  childId?: string;
+  provider?: string;
+  model?: string;
+  effort?: string;
+  mode?: string;
+  description?: string;
+  status: string;
+  source: 'dsh' | 'swarm';
+}
+
+const SUBAGENT_STATUS_META: Record<string, { label: string; color: string; bg: string }> = {
+  running: { label: '运行中', color: 'var(--g-cyan)', bg: 'var(--g-cyan-soft)' },
+  working: { label: '工作中', color: 'var(--g-cyan)', bg: 'var(--g-cyan-soft)' },
+  waiting: { label: '等待中', color: 'var(--g-ochre)', bg: 'var(--g-ochre-soft)' },
+  inactive: { label: '未激活', color: 'var(--g-ochre)', bg: 'var(--g-ochre-soft)' },
+  stopped: { label: '已停止', color: 'var(--g-ochre)', bg: 'var(--g-ochre-soft)' },
+  killed: { label: '已终止', color: 'var(--g-ink-3)', bg: 'var(--g-glass-card-2)' },
+  completed: { label: '已完成', color: 'var(--g-green)', bg: 'var(--g-green-soft)' },
+  failed: { label: '失败', color: 'var(--g-red)', bg: 'rgba(244,63,94,0.14)' },
+  error: { label: '异常', color: 'var(--g-red)', bg: 'rgba(244,63,94,0.14)' },
+  corrupt: { label: '异常', color: 'var(--g-red)', bg: 'rgba(244,63,94,0.14)' },
+  unavailable: { label: '不可用', color: 'var(--g-ink-3)', bg: 'var(--g-glass-card-2)' },
+};
+
+function subagentStatusMeta(status: string) {
+  return SUBAGENT_STATUS_META[status] || { label: status, color: 'var(--g-ink-3)', bg: 'var(--g-glass-card-2)' };
+}
 
 export function SwarmSheet({
   open = true,
@@ -33,11 +64,11 @@ export function SwarmSheet({
     refreshSubagents,
     promptSubagent,
     interruptSubagent,
+    selectSubagentModel,
     models,
     modelsByHost,
     selectSession,
     sendPrompt,
-    updateSession,
     insertIntoComposer,
     setOverlay,
     showToast,
@@ -48,7 +79,7 @@ export function SwarmSheet({
     else setOverlay(null);
   }, [onClose, setOverlay]);
 
-  const [tab, setTab] = useState<SwarmTab>('overview');
+  const [tab, setTab] = useState<SwarmTab>('roster');
   const [refreshing, setRefreshing] = useState(false);
   const [channelFilter, setChannelFilter] = useState<string>('main');
   const [memberFilter, setMemberFilter] = useState<string>('all');
@@ -56,7 +87,7 @@ export function SwarmSheet({
   const [highlightedSeq, setHighlightedSeq] = useState<number | null>(null);
   const [relayInput, setRelayInput] = useState('');
   const [showViewHtml, setShowViewHtml] = useState(false);
-  const [confirmKillMember, setConfirmKillMember] = useState<string | null>(null);
+  const [confirmKillKey, setConfirmKillKey] = useState<string | null>(null);
   const [switchingModelFor, setSwitchingModelFor] = useState<string | null>(null);
   const [lightboxFrame, setLightboxFrame] = useState<SwarmReelFrame | null>(null);
 
@@ -70,7 +101,10 @@ export function SwarmSheet({
     if (!sessionId) return;
     setRefreshing(true);
     try {
-      await Promise.all([refreshSwarm(sessionId), refreshSubagents(sessionId)]);
+      await Promise.all([
+        refreshSwarm(sessionId).catch(() => null),
+        refreshSubagents(sessionId).catch(() => null),
+      ]);
     } finally {
       setRefreshing(false);
     }
@@ -78,13 +112,23 @@ export function SwarmSheet({
 
   useEffect(() => {
     if (!open || !sessionId) return;
-    void doRefresh();
+    void refreshSwarm(sessionId).catch(() => null);
+    void refreshSubagents(sessionId).catch(() => null);
     const timer = window.setInterval(() => {
-      void refreshSwarm(sessionId);
-      void refreshSubagents(sessionId);
+      if (typeof document !== 'undefined' && document.hidden) return;
+      void refreshSubagents(sessionId).catch(() => null);
     }, 6000);
-    return () => window.clearInterval(timer);
-  }, [open, sessionId, doRefresh, refreshSwarm, refreshSubagents]);
+    const onVisibilityChange = () => {
+      if (typeof document !== 'undefined' && !document.hidden) {
+        void refreshSubagents(sessionId).catch(() => null);
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+    };
+  }, [open, sessionId, refreshSwarm, refreshSubagents]);
 
   const hostModels = useMemo(
     () => (hostId && modelsByHost[hostId]?.length ? modelsByHost[hostId] : models),
@@ -141,6 +185,63 @@ export function SwarmSheet({
     window.setTimeout(() => setHighlightedSeq(null), 2400);
   }, []);
 
+  const rosterItems = useMemo<SubagentRosterItem[]>(() => {
+    const items: SubagentRosterItem[] = [];
+    const seen = new Set<string>();
+    for (const node of subagentTree?.nodes || []) {
+      const childId = node.childSessionId || node.id;
+      seen.add(childId);
+      items.push({
+        key: `dsh:${childId}`,
+        name: node.name,
+        childId: node.childSessionId,
+        provider: node.provider,
+        model: node.model,
+        effort: node.reasoningEffort,
+        mode: node.mode,
+        description: node.description,
+        status: node.status,
+        source: 'dsh',
+      });
+    }
+    for (const member of swarm?.members || []) {
+      const childId = member.sessionId || member.conversationId;
+      const dedupeKey = childId || member.name;
+      if (seen.has(dedupeKey)) continue;
+      items.push({
+        key: `swarm:${member.name}`,
+        name: member.name,
+        childId: member.sessionId || member.conversationId,
+        model: member.model,
+        description: member.nowBlurb,
+        status: member.state,
+        source: 'swarm',
+      });
+    }
+    return items;
+  }, [subagentTree, swarm?.members]);
+
+  const availableTabs = useMemo<
+    Array<{ id: SwarmTab; short: string; extra: string; count?: number }>
+  >(() => {
+    const tabs: Array<{ id: SwarmTab; short: string; extra: string; count?: number }> = [];
+    if (swarm) tabs.push({ id: 'overview', short: '概览', extra: 'Overview' });
+    tabs.push({ id: 'roster', short: '成员', extra: 'Roster', count: rosterItems.length });
+    if (swarm && swarm.messages.length > 0) {
+      tabs.push({ id: 'board', short: '黑板', extra: 'Board', count: swarm.messages.length });
+    }
+    if (swarm && swarm.reel.length > 0) {
+      tabs.push({ id: 'reel', short: '截图', extra: 'Reel', count: swarm.reel.length });
+    }
+    return tabs;
+  }, [swarm, rosterItems.length]);
+
+  useEffect(() => {
+    if (!availableTabs.some((t) => t.id === tab)) {
+      setTab(availableTabs.some((t) => t.id === 'roster') ? 'roster' : 'overview');
+    }
+  }, [availableTabs, tab]);
+
   if (!open) return null;
 
   const ov = swarm?.overview;
@@ -154,31 +255,27 @@ export function SwarmSheet({
     const msg = relayInput.trim();
     setRelayInput('');
     await sendPrompt(activeSession.id, msg);
-    showToast('已发送 Swarm 协作指令');
+    showToast('已发送协作指令');
   };
 
-  const handleSwitchMemberModel = async (member: SwarmMemberInfo, nextModel: string) => {
+  const handleSwitchSubagentModel = async (item: SubagentRosterItem, rawValue: string) => {
     setSwitchingModelFor(null);
-    if (!activeSession || !nextModel) return;
-    const targetSid = member.sessionId || member.conversationId;
-    if (targetSid) {
-      try {
-        await updateSession(targetSid, { model: nextModel });
-        await doRefresh();
-        return;
-      } catch {
-        // fallback to coordinator swarm instruction
-      }
-    }
-    await sendPrompt(activeSession.id, `Switch swarm worker @${member.name} to model ${nextModel}.`);
-    showToast(`已请求切换 @${member.name} 模型为 ${formatCompactModelLabel(nextModel)}`);
+    if (!activeSession || !item.childId || !rawValue) return;
+    const [provider, modelId, effort] = rawValue.split('::');
+    if (!modelId) return;
+    await selectSubagentModel(
+      activeSession.id,
+      item.childId,
+      provider || item.provider || '',
+      modelId,
+      effort || undefined,
+    );
   };
 
-  const handleKillMember = async (member: SwarmMemberInfo) => {
-    setConfirmKillMember(null);
-    if (!activeSession) return;
-    await sendPrompt(activeSession.id, `Land any pending work and kill swarm worker @${member.name}.`);
-    showToast(`已向协调器发送终止 @${member.name} 指令`);
+  const handleKillSubagent = async (item: SubagentRosterItem) => {
+    setConfirmKillKey(null);
+    if (!activeSession || !item.childId) return;
+    await interruptSubagent(activeSession.id, item.childId);
   };
 
   const renderMessageTextWithSeqJumps = (msg: SwarmBoardMessage) => {
@@ -220,22 +317,25 @@ export function SwarmSheet({
         desktopVariant="modal"
         maxWidthClass="lg:max-w-[840px]"
         stripe="cyan"
-        ariaLabel="多智能体协作面板"
+        ariaLabel="子代理协同面板"
         panelClassName="h-[86dvh]"
       >
         <div className="prts-halftone px-4 py-2.5 border-b g-rule flex items-center justify-between gap-2 shrink-0">
           <div className="flex items-center gap-2 min-w-0 relative z-10">
-            <span className="prts-inv">SWARM</span>
+            <span className="prts-inv">SUBAGENTS</span>
             <span className="text-[14px] font-semibold g-ink-1 truncate">
-              {swarm?.title || ov?.goalTitle || '多智能体协作面板 (/swarm)'}
+              子代理协同面板 <span className="font-mono text-[11px] g-ink-4">/subagents</span>
             </span>
+            {swarm?.title && (
+              <span className="text-[11px] font-mono g-ink-3 truncate">· {swarm.title}</span>
+            )}
             {swarm?.active && <span className="g-live-dot" />}
           </div>
           <div className="flex items-center gap-1 relative z-10 shrink-0">
             <button
               type="button"
               onClick={() => void doRefresh()}
-              aria-label="刷新 Swarm 状态"
+              aria-label="刷新子代理状态"
               className="g-ghost px-2.5 h-8 flex items-center gap-1 text-[11px] font-mono g-cyan"
             >
               <IconRestart className={refreshing ? 'animate-spin' : ''} />
@@ -243,7 +343,7 @@ export function SwarmSheet({
             </button>
             <button
               type="button"
-              aria-label="关闭 Swarm 面板"
+              aria-label="关闭子代理面板"
               onClick={handleClose}
               className="g-ghost w-9 h-9 flex items-center justify-center"
             >
@@ -252,16 +352,9 @@ export function SwarmSheet({
           </div>
         </div>
 
-        {/* 4-Tab Bar: Overview | Board | Roster | Reel */}
+        {/* Tab Bar: Overview (when swarm data exists) | Roster | Board / Reel (only when non-empty) */}
         <div className="px-3 h-10 border-b g-rule flex items-center gap-1.5 sm:gap-2 overflow-x-auto no-scrollbar shrink-0">
-          {(
-            [
-              { id: 'overview', short: '概览', extra: 'Overview' },
-              { id: 'board', short: '黑板', extra: 'Board', count: swarm?.messages.length || 0 },
-              { id: 'roster', short: '成员', extra: 'Roster', count: swarm?.members.length || 0 },
-              { id: 'reel', short: '截图', extra: 'Reel', count: swarm?.reel.length || 0 },
-            ] as Array<{ id: SwarmTab; short: string; extra: string; count?: number }>
-          ).map((t) => {
+          {availableTabs.map((t) => {
             const on = tab === t.id;
             return (
               <button
@@ -283,7 +376,7 @@ export function SwarmSheet({
 
         <div className="flex-1 overflow-y-auto phone-scroll p-3.5 space-y-3">
           {/* DSH Native Subagent Tree */}
-          {subagentTree && subagentTree.nodes.length > 0 && (
+          {subagentTree && subagentTree.nodes.length > 0 && tab !== 'roster' && (
             <div className="g-card r-sm p-3 space-y-2 border border-[var(--g-cyan-ring)]">
               <div className="flex items-center justify-between gap-2 text-[11px] font-mono">
                 <div className="flex items-center gap-1.5">
@@ -308,11 +401,9 @@ export function SwarmSheet({
                           <span className="prts-native-tag uppercase">{node.mode}</span>
                           <span
                             className="text-[10px] font-mono"
-                            style={{
-                              color: node.status === 'running' ? 'var(--g-green)' : 'var(--g-ink-3)',
-                            }}
+                            style={{ color: subagentStatusMeta(node.status).color }}
                           >
-                            {node.status}
+                            {subagentStatusMeta(node.status).label}
                           </span>
                         </div>
                         <div className="flex items-center gap-1 shrink-0">
@@ -361,7 +452,206 @@ export function SwarmSheet({
             </div>
           )}
 
-          {!swarm ? (
+          {tab === 'roster' ? (
+            <div className="space-y-2">
+              {rosterItems.length === 0 ? (
+                <div className="py-12 text-center space-y-2 text-[12.5px] g-ink-3">
+                  <IconSpark className="w-6 h-6 mx-auto g-cyan opacity-75" />
+                  <div>当前会话尚未检测到活跃子代理。</div>
+                  <div className="text-[11px] font-mono g-ink-4">
+                    通过 DSH `subagent` / `workflow` 工具委派任务后将自动显示在此处。
+                  </div>
+                </div>
+              ) : (
+                rosterItems.map((item) => {
+                  const meta = subagentStatusMeta(item.status);
+                  const isWorking = item.status === 'running' || item.status === 'working';
+                  const isTerminal = ['completed', 'failed', 'killed', 'stopped'].includes(item.status);
+                  const childId = item.childId;
+                  const canAct = Boolean(childId);
+                  const matchedModel = item.model
+                    ? hostModels.find((m) => m.id === item.model)
+                    : undefined;
+                  const modelSelectValue = item.model
+                    ? `${matchedModel?.provider || item.provider || ''}::${item.model}::${item.effort || matchedModel?.defaultEffort || matchedModel?.effort || ''}`
+                    : '';
+                  return (
+                    <div key={item.key} className="g-card r-sm p-3 space-y-2">
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0 space-y-0.5">
+                          <div className="flex items-center gap-1.5 flex-wrap">
+                            {isWorking && <span className="g-live-dot" />}
+                            <span className="text-[13px] font-semibold font-mono g-ink-1">
+                              @{item.name}
+                            </span>
+                            <span
+                              className="text-[9.5px] font-mono px-1.5 py-0.5 rounded uppercase"
+                              style={{ color: meta.color, background: meta.bg }}
+                            >
+                              {meta.label}
+                            </span>
+                            {item.mode && <span className="prts-native-tag uppercase">{item.mode}</span>}
+                            {item.source === 'dsh' && (
+                              <span className="text-[9.5px] font-mono px-1.5 py-0.5 rounded bg-[var(--g-glass-card-2)] g-ink-3">
+                                DSH
+                              </span>
+                            )}
+                          </div>
+                          <div className="text-[11px] font-mono g-ink-3">
+                            {item.model ? formatCompactModelLabel(item.model) : '继承主模型'}
+                            {item.effort ? ` · 思考档 ${item.effort}` : ''}
+                          </div>
+                        </div>
+
+                        <div className="flex items-center gap-1 shrink-0">
+                          {childId && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                handleClose();
+                                void selectSession(childId, true);
+                              }}
+                              className="g-card g-press h-7 px-2.5 r-xs text-[11px] font-mono g-cyan"
+                            >
+                              打开会话 →
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            title="引用到主输入框"
+                            onClick={() => {
+                              insertIntoComposer(
+                                childId ? `@conversation:${childId} ` : `@${item.name} `,
+                              );
+                              showToast(`已引用 @${item.name}`);
+                            }}
+                            className="g-ghost w-7 h-7 flex items-center justify-center g-ink-3"
+                          >
+                            <IconAt className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      </div>
+
+                      {item.description && (
+                        <div className="text-[11.5px] g-ink-2 border-l-2 g-rule-2 pl-2">
+                          {item.description}
+                        </div>
+                      )}
+
+                      {!isTerminal && (
+                        <div className="pt-1 border-t g-rule flex items-center justify-between gap-2 flex-wrap">
+                          {switchingModelFor === item.key ? (
+                            <div className="flex items-center gap-1.5 flex-1">
+                              <select
+                                aria-label={`切换 @${item.name} 的模型`}
+                                defaultValue={modelSelectValue}
+                                disabled={!canAct}
+                                onChange={(e) => void handleSwitchSubagentModel(item, e.target.value)}
+                                className="flex-1 h-7 px-2 rounded bg-[var(--g-glass-card-2)] border g-rule text-[11px] font-mono g-ink-1"
+                              >
+                                <option value="">选择切换模型...</option>
+                                {hostModels.map((m) => {
+                                  const effort = m.defaultEffort || m.effort || '';
+                                  return (
+                                    <option
+                                      key={`${m.provider || ''}:${m.id}:${effort}`}
+                                      value={`${m.provider || ''}::${m.id}::${effort}`}
+                                    >
+                                      {m.name}
+                                      {m.providerName ? ` · ${m.providerName}` : ''}
+                                      {effort ? ` (${effort})` : ''}
+                                    </option>
+                                  );
+                                })}
+                              </select>
+                              <button
+                                type="button"
+                                onClick={() => setSwitchingModelFor(null)}
+                                className="g-ghost h-7 px-2 text-[10.5px] g-ink-3"
+                              >
+                                取消
+                              </button>
+                            </div>
+                          ) : (
+                            <button
+                              type="button"
+                              disabled={!canAct}
+                              title={!canAct ? '该子代理无关联子会话，无法直接切换模型' : undefined}
+                              onClick={() => setSwitchingModelFor(item.key)}
+                              className="g-ghost h-6 px-2 text-[10.5px] font-mono g-ink-2 disabled:opacity-40"
+                            >
+                              切换模型
+                            </button>
+                          )}
+
+                          {confirmKillKey === item.key ? (
+                            <div className="flex items-center gap-1">
+                              <button
+                                type="button"
+                                disabled={!canAct}
+                                onClick={() => void handleKillSubagent(item)}
+                                className="px-2 h-6 r-xs text-[10.5px] font-mono text-white disabled:opacity-40"
+                                style={{ background: 'var(--g-red)' }}
+                              >
+                                确认终止 @{item.name}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setConfirmKillKey(null)}
+                                className="g-ghost px-2 h-6 text-[10.5px] g-ink-3"
+                              >
+                                取消
+                              </button>
+                            </div>
+                          ) : (
+                            <button
+                              type="button"
+                              disabled={!canAct}
+                              title={!canAct ? '该子代理无关联子会话，无法直接终止' : undefined}
+                              onClick={() => setConfirmKillKey(item.key)}
+                              className="g-ghost h-6 px-2 text-[10.5px] font-mono text-rose-400 flex items-center gap-1 disabled:opacity-40"
+                            >
+                              <IconTrash className="w-3 h-3" />
+                              <span>终止</span>
+                            </button>
+                          )}
+                        </div>
+                      )}
+
+                      {canAct && childId && (
+                        <form
+                          onSubmit={(e) => {
+                            e.preventDefault();
+                            const draft = (subagentMsgById[childId] || '').trim();
+                            if (!draft) return;
+                            void promptSubagent(sessionId, childId, draft);
+                            setSubagentMsgById((prev) => ({ ...prev, [childId]: '' }));
+                          }}
+                          className="flex items-center gap-1.5"
+                        >
+                          <input
+                            value={subagentMsgById[childId] || ''}
+                            onChange={(e) =>
+                              setSubagentMsgById((prev) => ({ ...prev, [childId]: e.target.value }))
+                            }
+                            placeholder={`向 ${item.name} 发送消息...`}
+                            className="flex-1 h-7 px-2 r-xs g-card border g-rule text-[11px] g-ink-1 outline-none"
+                          />
+                          <button
+                            type="submit"
+                            disabled={!(subagentMsgById[childId] || '').trim()}
+                            className="g-cta h-7 px-2.5 text-[10.5px] font-mono disabled:opacity-40"
+                          >
+                            发送
+                          </button>
+                        </form>
+                      )}
+                    </div>
+                  );
+                })
+              )}
+            </div>
+          ) : !swarm ? (
             <div className="py-12 text-center space-y-2 text-[12.5px] g-ink-3">
               <IconSpark className="w-6 h-6 mx-auto g-cyan opacity-75" />
               <div>{subagentTree?.nodes.length ? '当前子代理以 DSH 原生树模式运行。' : '当前会话尚未检测到活跃子代理。'}</div>
@@ -377,7 +667,7 @@ export function SwarmSheet({
                   <div className="min-w-0">
                     <div className="text-[10.5px] font-mono g-cyan uppercase">MISSION GOAL</div>
                     <div className="text-[13.5px] font-semibold g-ink-1">
-                      {ov?.goalTitle || swarm.title || 'Swarm 协作目标'}
+                      {ov?.goalTitle || swarm.title || '协同目标'}
                     </div>
                     {ov?.goalLine && <div className="text-[12px] g-ink-2 mt-0.5">{ov.goalLine}</div>}
                   </div>
@@ -415,7 +705,7 @@ export function SwarmSheet({
               {ov?.viewHtml && (
                 <div className="g-card r-sm overflow-hidden">
                   <div className="px-3 py-1.5 border-b g-rule flex items-center justify-between text-[11px] font-mono">
-                    <span className="g-ink-2">Swarm Custom Dashboard (view.html)</span>
+                    <span className="g-ink-2">自定义协同视图 (view.html)</span>
                     <button
                       type="button"
                       onClick={() => setShowViewHtml((v) => !v)}
@@ -426,7 +716,7 @@ export function SwarmSheet({
                   </div>
                   {showViewHtml && (
                     <iframe
-                      title="Swarm View"
+                      title="协同视图"
                       sandbox="allow-scripts"
                       referrerPolicy="no-referrer"
                       srcDoc={ov.viewHtml}
@@ -626,150 +916,6 @@ export function SwarmSheet({
                 </div>
               )}
             </div>
-          ) : tab === 'roster' ? (
-            <div className="space-y-2">
-              {swarm.members.length === 0 ? (
-                <div className="py-10 text-center text-[12px] g-ink-3">暂无注册的 Swarm 成员</div>
-              ) : (
-                swarm.members.map((member) => {
-                  const isWorking = member.state === 'working';
-                  const isKilled = member.state === 'killed';
-                  const convTarget = member.sessionId || member.conversationId;
-                  return (
-                    <div key={member.name} className="g-card r-sm p-3 space-y-2">
-                      <div className="flex items-start justify-between gap-2">
-                        <div className="min-w-0 space-y-0.5">
-                          <div className="flex items-center gap-1.5 flex-wrap">
-                            {isWorking && <span className="g-live-dot" />}
-                            <span className="text-[13px] font-semibold font-mono g-ink-1">@{member.name}</span>
-                            <span
-                              className="text-[9.5px] font-mono px-1.5 py-0.5 rounded uppercase"
-                              style={
-                                isWorking
-                                  ? { color: 'var(--g-cyan)', background: 'var(--g-cyan-soft)' }
-                                  : isKilled
-                                    ? { color: 'var(--g-ink-4)', background: 'var(--g-glass-card-2)' }
-                                    : member.state === 'stopped'
-                                      ? { color: 'var(--g-ochre)', background: 'var(--g-ochre-soft)' }
-                                      : { color: 'var(--g-green)', background: 'var(--g-green-soft)' }
-                              }
-                            >
-                              {member.state}
-                            </span>
-                            {member.workspaceMode && (
-                              <span className="text-[9.5px] font-mono px-1.5 py-0.5 rounded bg-[var(--g-glass-card-2)] g-ink-3">
-                                ws:{member.workspaceMode}
-                              </span>
-                            )}
-                          </div>
-                          <div className="text-[11px] font-mono g-ink-3">
-                            {member.model ? formatCompactModelLabel(member.model) : '继承主模型'}
-                            {typeof member.lastSeq === 'number' ? ` · last #${member.lastSeq}` : ''}
-                          </div>
-                        </div>
-
-                        <div className="flex items-center gap-1 shrink-0">
-                          {convTarget && (
-                            <button
-                              type="button"
-                              onClick={() => {
-                                handleClose();
-                                void selectSession(convTarget, true);
-                              }}
-                              className="g-card g-press h-7 px-2.5 r-xs text-[11px] font-mono g-cyan"
-                            >
-                              打开会话 →
-                            </button>
-                          )}
-                          <button
-                            type="button"
-                            title="引用到主输入框"
-                            onClick={() => {
-                              insertIntoComposer(
-                                convTarget ? `@conversation:${convTarget} ` : `@${member.name} `,
-                              );
-                              showToast(`已引用 @${member.name}`);
-                            }}
-                            className="g-ghost w-7 h-7 flex items-center justify-center g-ink-3"
-                          >
-                            <IconAt className="w-3.5 h-3.5" />
-                          </button>
-                        </div>
-                      </div>
-
-                      {member.nowBlurb && (
-                        <div className="text-[11.5px] g-ink-2 border-l-2 g-rule-2 pl-2">{member.nowBlurb}</div>
-                      )}
-
-                      {!isKilled && member.name !== 'coordinator' && (
-                        <div className="pt-1 border-t g-rule flex items-center justify-between gap-2 flex-wrap">
-                          {switchingModelFor === member.name ? (
-                            <div className="flex items-center gap-1.5 flex-1">
-                              <select
-                                defaultValue={member.model || ''}
-                                onChange={(e) => void handleSwitchMemberModel(member, e.target.value)}
-                                className="flex-1 h-7 px-2 rounded bg-[var(--g-glass-card-2)] border g-rule text-[11px] font-mono g-ink-1"
-                              >
-                                <option value="">选择切换模型...</option>
-                                {hostModels.map((m) => (
-                                  <option key={m.id} value={m.id}>
-                                    {m.name}
-                                  </option>
-                                ))}
-                              </select>
-                              <button
-                                type="button"
-                                onClick={() => setSwitchingModelFor(null)}
-                                className="g-ghost h-7 px-2 text-[10.5px] g-ink-3"
-                              >
-                                取消
-                              </button>
-                            </div>
-                          ) : (
-                            <button
-                              type="button"
-                              onClick={() => setSwitchingModelFor(member.name)}
-                              className="g-ghost h-6 px-2 text-[10.5px] font-mono g-ink-2"
-                            >
-                              切换模型 (Switch Model)
-                            </button>
-                          )}
-
-                          {confirmKillMember === member.name ? (
-                            <div className="flex items-center gap-1">
-                              <button
-                                type="button"
-                                onClick={() => void handleKillMember(member)}
-                                className="px-2 h-6 r-xs text-[10.5px] font-mono text-white"
-                                style={{ background: 'var(--g-red)' }}
-                              >
-                                确认终止 @{member.name}
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => setConfirmKillMember(null)}
-                                className="g-ghost px-2 h-6 text-[10.5px] g-ink-3"
-                              >
-                                取消
-                              </button>
-                            </div>
-                          ) : (
-                            <button
-                              type="button"
-                              onClick={() => setConfirmKillMember(member.name)}
-                              className="g-ghost h-6 px-2 text-[10.5px] font-mono text-rose-400 flex items-center gap-1"
-                            >
-                              <IconTrash className="w-3 h-3" />
-                              <span>终止 (Kill)</span>
-                            </button>
-                          )}
-                        </div>
-                      )}
-                    </div>
-                  );
-                })
-              )}
-            </div>
           ) : (
             /* Reel: Screenshot Progress Timeline */
             <div className="space-y-2.5">
@@ -831,7 +977,7 @@ export function SwarmSheet({
               type="text"
               value={relayInput}
               onChange={(e) => setRelayInput(e.target.value)}
-              placeholder="向 Swarm 协调器发送反馈或调度指令..."
+              placeholder="向主会话发送协作指令或反馈..."
               className="flex-1 h-9 px-3 rounded-lg bg-[var(--g-glass-card)] border g-rule-2 text-[13px] g-ink-1 outline-none focus:border-[var(--g-cyan-ring)]"
             />
             <button

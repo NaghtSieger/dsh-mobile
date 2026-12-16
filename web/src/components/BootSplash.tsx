@@ -1,5 +1,5 @@
 import React, { useEffect } from 'react';
-import { IconAgy, IconRhine } from './Icons';
+import { IconEndlink, IconRhine } from './Icons';
 import type { ThemeMode } from '../types';
 
 interface BootSplashProps {
@@ -52,13 +52,13 @@ export const BootSplash: React.FC<BootSplashProps> = ({ theme, resolvedTheme, on
       <div className="rhine-splash-mark flex flex-col items-center gap-3 px-8 text-center">
         <div className="w-16 h-16 rounded-2xl overflow-hidden border g-rule-2 shadow-lg">
           <img
-            src={isLightSplash ? './icons/icon-light-512.png?v=2' : './icons/icon-dark-512.png?v=2'}
+            src={isLightSplash ? './icons/icon-light-512.png?v=4' : './icons/icon-dark-512.png?v=4'}
             alt="ENDLINK"
             className="w-full h-full object-cover"
           />
         </div>
         <div className="flex items-center gap-2 g-cyan">
-          {isArch ? <IconRhine className="w-[22px] h-[11px]" /> : <IconAgy className="w-[18px] h-[18px]" />}
+          {isArch ? <IconRhine className="w-[22px] h-[11px]" /> : <IconEndlink className="w-[18px] h-[18px]" />}
           <span className="prts-inv">{badgeText}</span>
         </div>
         <div

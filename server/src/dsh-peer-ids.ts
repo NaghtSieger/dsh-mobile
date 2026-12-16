@@ -21,6 +21,18 @@ const ARRAY_ID_KEYS = new Set([
   'pins',
 ]);
 
+/**
+ * `$events` emit notifications whose first positional argument is a session id.
+ * The host forwards its listener's own argument list, so the composite id is not carried in a
+ * named field for these frames (`args: ["<rawId>__<hostId>", running]`).
+ */
+const SESSION_FIRST_ARG_EVENTS = new Set([
+  'api-session/removed',
+  'api-session/status',
+  'api-session/activity',
+  'api-session/error',
+]);
+
 export function isValidPeerHostId(hostId: string): boolean {
   return PEER_HOST_ID_RE.test(hostId) && !hostId.includes('__');
 }
@@ -90,6 +102,17 @@ export function extractPeerHostIdFromPayload(payload: unknown): string | null {
     return null;
   }
   const record = payload as Record<string, unknown>;
+  // `$events` emit frames carry positional args: the first argument is the session id for the
+  // `api-session/*` notifications.
+  if (
+    typeof record.event === 'string' &&
+    SESSION_FIRST_ARG_EVENTS.has(record.event) &&
+    Array.isArray(record.args) &&
+    typeof record.args[0] === 'string'
+  ) {
+    const decoded = decodePeerCompositeId(record.args[0]);
+    if (decoded) return decoded.hostId;
+  }
   for (const [key, value] of Object.entries(record)) {
     if (SCALAR_ID_KEYS.has(key) && typeof value === 'string') {
       const decoded = decodePeerCompositeId(value);

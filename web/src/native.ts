@@ -193,6 +193,7 @@ export async function registerNativeNotifications(handlers: {
     questionId?: string;
     actionId?: string;
   }) => void;
+  onRegistrationError?: (error: string) => void;
 }): Promise<{ granted: boolean; cleanups: Array<() => void> }> {
   const cleanups: Array<() => void> = [];
   if (!isNativePlatform()) return { granted: false, cleanups };
@@ -231,6 +232,13 @@ export async function registerNativeNotifications(handlers: {
         });
         cleanups.push(() => void regHandle.remove());
 
+        const regErrorHandle = await NativePushNotifications.addListener('registrationError', (err) => {
+          const message = err?.error || '推送注册失败';
+          console.warn('[ENDLINK] Native push registration error:', message);
+          handlers.onRegistrationError?.(message);
+        });
+        cleanups.push(() => void regErrorHandle.remove());
+
         const actHandle = await NativePushNotifications.addListener('pushNotificationActionPerformed', (ev) => {
           const data = ev.notification?.data || {};
           handlers.onNotificationAction?.({
@@ -244,8 +252,11 @@ export async function registerNativeNotifications(handlers: {
 
         await NativePushNotifications.register();
       }
-    } catch {
+    } catch (err) {
       // ignore if APNs entitlement is absent on unsigned simulator build
+      const message = err instanceof Error ? err.message : String(err);
+      console.warn('[ENDLINK] Native push setup failed:', message);
+      handlers.onRegistrationError?.(message);
     }
   }
 

@@ -85,8 +85,8 @@ fi
 
 SERVE_STATUS_JSON="$(tailscale serve status --json 2>/dev/null || echo '{}')"
 
-# Inspect Tailscale state & existing serve bindings via Node (zero jq dependency)
-eval "$(
+# Inspect Tailscale state & existing serve bindings via Node (injection-safe line read, no eval)
+_TS_PARSE_OUT="$(
   TS_STATUS_JSON="${TS_STATUS_JSON}" \
   SERVE_STATUS_JSON="${SERVE_STATUS_JSON}" \
   LOCAL_PORT="${LOCAL_PORT}" \
@@ -143,16 +143,21 @@ eval "$(
       conflictTarget = occupied[chosenPort];
     }
 
-    const q = (s) => JSON.stringify(String(s ?? ""));
-    console.log(`TS_STATE=${q(state)}`);
-    console.log(`TS_DNS=${q(dnsName)}`);
-    console.log(`TS_IP=${q(tsIp)}`);
-    console.log(`EXISTING_OUR_PORT=${q(existingOurPort)}`);
-    console.log(`CHOSEN_HTTPS_PORT=${q(chosenPort)}`);
-    console.log(`CONFLICT_PORT=${q(conflictPort)}`);
-    console.log(`CONFLICT_TARGET=${q(conflictTarget)}`);
+    const clean = (s) => String(s ?? "").replace(/[\r\n]/g, " ");
+    for (const v of [state, dnsName, tsIp, existingOurPort, chosenPort, conflictPort, conflictTarget]) {
+      console.log(clean(v));
+    }
   '
 )"
+{
+  IFS= read -r TS_STATE
+  IFS= read -r TS_DNS
+  IFS= read -r TS_IP
+  IFS= read -r EXISTING_OUR_PORT
+  IFS= read -r CHOSEN_HTTPS_PORT
+  IFS= read -r CONFLICT_PORT
+  IFS= read -r CONFLICT_TARGET
+} <<< "${_TS_PARSE_OUT}"
 
 if [[ "${TS_STATE}" != "Running" ]]; then
   echo "[DSH Mobile] Tailscale 当前状态为 ${TS_STATE}（非 Running），请先连接 Tailscale。" >&2

@@ -14,7 +14,7 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
             }
             return UIColor(red: 7.0 / 255.0, green: 9.0 / 255.0, blue: 13.0 / 255.0, alpha: 1.0)
         }
-        win.rootViewController = AgyViewController()
+        win.rootViewController = EndlinkViewController()
         win.makeKeyAndVisible()
         self.window = win
 

@@ -1,15 +1,30 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { formatCountdownRemaining } from '../parityHelpers';
 import { useAppStore } from '../store';
 import type { BgTaskItem } from '../types';
 import { formatRelativeTime, workspaceBaseName } from '../utils';
 import { IconClock, IconClose, IconRestart, IconSend, IconStop, IconTerm, IconTrash } from './Icons';
 import { ResponsiveSheet } from './ui/ResponsiveSheet';
 
+function formatCountdownZh(remainingSec?: number): string {
+  if (typeof remainingSec !== 'number' || !Number.isFinite(remainingSec)) return '';
+  const sec = Math.max(0, Math.floor(remainingSec));
+  if (sec <= 0) return '已到期';
+  if (sec < 60) return `剩余 ${sec} 秒`;
+  if (sec < 3600) {
+    const m = Math.floor(sec / 60);
+    const s = Math.floor(sec % 60);
+    return s > 0 ? `剩余 ${m} 分 ${s} 秒` : `剩余 ${m} 分`;
+  }
+  const h = Math.floor(sec / 3600);
+  const m = Math.floor((sec % 3600) / 60);
+  return `剩余 ${h} 小时 ${String(m).padStart(2, '0')} 分`;
+}
+
 export const RunningTasksSheet: React.FC = () => {
   const {
     sessions,
     activeSession,
+    hosts,
     terminalTabs,
     tasksBySession,
     refreshTerminals,
@@ -27,7 +42,6 @@ export const RunningTasksSheet: React.FC = () => {
   const [refreshingTasks, setRefreshingTasks] = useState(false);
   const [expandedLogs, setExpandedLogs] = useState<Record<string, boolean>>({});
   const [taskInputs, setTaskInputs] = useState<Record<string, string>>({});
-  const [nowMs, setNowMs] = useState(() => Date.now());
 
   const candidateTaskSessions = useMemo(() => {
     const ids = new Set<string>();
@@ -60,12 +74,12 @@ export const RunningTasksSheet: React.FC = () => {
     void reloadAllTasks();
   }, [reloadAllTasks]);
 
-  useEffect(() => {
-    const timer = window.setInterval(() => setNowMs(Date.now()), 1000);
-    return () => window.clearInterval(timer);
-  }, []);
-
   const runningSessions = sessions.filter((s) => s.status === 'running' || s.status === 'approval');
+  const activeTerminalTabs = useMemo(
+    () => terminalTabs.filter((tab) => tab.status !== 'closed'),
+    [terminalTabs],
+  );
+  const hostNameById = useMemo(() => new Map(hosts.map((h) => [h.id, h.name])), [hosts]);
 
   const allBgTasks = useMemo(() => {
     const items: Array<{ task: BgTaskItem; sessionTitle: string }> = [];
@@ -115,7 +129,7 @@ export const RunningTasksSheet: React.FC = () => {
           <div className="flex items-center gap-2 relative z-10">
             <span className="prts-inv">RUNNING</span>
             <span className="text-[14px] font-semibold g-ink-1">
-              运行中任务 ({runningSessions.length + activeBgTaskCount + terminalTabs.length})
+              运行中任务 ({runningSessions.length + activeBgTaskCount + activeTerminalTabs.length})
             </span>
           </div>
           <div className="flex items-center gap-1.5 relative z-10">
@@ -195,11 +209,11 @@ export const RunningTasksSheet: React.FC = () => {
           {/* 2. Agent Background Tasks & Schedule Timers (WB-TASK-01) */}
           <section className="space-y-1.5">
             <div className="text-[11px] font-mono g-ink-3">
-              Agent 后台任务与定时唤醒 ({activeBgTaskCount} 运行中 / 共 {allBgTasks.length})
+              DSH 后台任务与定时计划 ({activeBgTaskCount} 运行中 / 共 {allBgTasks.length})
             </div>
             {allBgTasks.length === 0 ? (
               <div className="g-card r-sm p-4 text-center text-[12px] g-ink-3">
-                暂无 Agent 后台命令 (run_command) 或定时唤醒计时器 (schedule)
+                暂无运行中的 DSH 后台任务或定时计划
               </div>
             ) : (
               <div className="g-card r-sm divide-y divide-[var(--g-rule)] overflow-hidden">
@@ -208,7 +222,7 @@ export const RunningTasksSheet: React.FC = () => {
                   const showLog = Boolean(expandedLogs[key] ?? task.status === 'running');
                   const isSchedule = task.kind === 'timer' || task.kind === 'cron';
                   const countdown = isSchedule
-                    ? formatCountdownRemaining(task.remainingSec, undefined, nowMs)
+                    ? formatCountdownZh(task.remainingSec)
                     : '';
 
                   return (
@@ -228,10 +242,6 @@ export const RunningTasksSheet: React.FC = () => {
                               <span className="px-1.5 py-0.5 rounded text-[9.5px] font-mono bg-[var(--g-glass-card-2)] g-ink-3">
                                 daemon
                               </span>
-                            ) : task.status === 'running' && task.kind === 'command' ? (
-                              <span className="px-1.5 py-0.5 rounded text-[9.5px] font-mono bg-[var(--g-ochre-soft)] g-ochre">
-                                queue-holding
-                              </span>
                             ) : null}
                             <span className="text-[12.5px] font-medium g-ink-1 truncate">
                               {task.title || task.id}
@@ -249,7 +259,7 @@ export const RunningTasksSheet: React.FC = () => {
                             >
                               {sessionTitle}
                             </button>
-                            <span>· {task.hostId}</span>
+                            <span>· {hostNameById.get(task.hostId) || task.hostId}</span>
                             {task.pid ? <span>· PID {task.pid}</span> : null}
                             {task.cronExpression ? <span>· {task.cronExpression}</span> : null}
                             <span>· {formatRelativeTime(task.startedAt)}</span>
@@ -284,7 +294,7 @@ export const RunningTasksSheet: React.FC = () => {
                               style={{ background: 'var(--g-red)' }}
                             >
                               <IconStop className="w-2.5 h-2.5" />
-                              <span>Kill</span>
+                              <span>终止</span>
                             </button>
                           ) : (
                             <span className="text-[10.5px] font-mono g-ink-4 uppercase">{task.status}</span>
@@ -298,7 +308,7 @@ export const RunningTasksSheet: React.FC = () => {
                         </pre>
                       )}
 
-                      {task.status === 'running' && task.canSendInput !== false && !isSchedule && (
+                      {task.status === 'running' && task.canSendInput === true && !isSchedule && (
                         <form
                           onSubmit={(e) => {
                             e.preventDefault();
@@ -313,7 +323,7 @@ export const RunningTasksSheet: React.FC = () => {
                             type="text"
                             value={taskInputs[key] || ''}
                             onChange={(e) => setTaskInputs((p) => ({ ...p, [key]: e.target.value }))}
-                            placeholder="send_input: 向后台进程标准输入发送内容..."
+                            placeholder="向后台进程标准输入发送内容..."
                             className="flex-1 h-7 px-2.5 rounded bg-[var(--g-glass-card)] border g-rule-2 text-[11.5px] font-mono g-ink-1 outline-none"
                           />
                           <button
@@ -334,12 +344,12 @@ export const RunningTasksSheet: React.FC = () => {
 
           {/* 3. Background Interactive PTY Terminals */}
           <section className="space-y-1.5">
-            <div className="text-[11px] font-mono g-ink-3">后台交互式终端 ({terminalTabs.length})</div>
-            {terminalTabs.length === 0 ? (
+            <div className="text-[11px] font-mono g-ink-3">后台交互式终端 ({activeTerminalTabs.length})</div>
+            {activeTerminalTabs.length === 0 ? (
               <div className="g-card r-sm p-4 text-center text-[12px] g-ink-3">暂无后台终端标签</div>
             ) : (
               <div className="g-card r-sm divide-y divide-[var(--g-rule)] overflow-hidden">
-                {terminalTabs.map((tab) => (
+                {activeTerminalTabs.map((tab) => (
                   <div key={tab.id} className="px-3 py-2.5 flex items-center gap-2.5">
                     <IconTerm className="g-cyan shrink-0" />
                     <button
@@ -352,7 +362,7 @@ export const RunningTasksSheet: React.FC = () => {
                     >
                       <div className="text-[13px] font-medium g-ink-1 truncate">{tab.title}</div>
                       <div className="text-[11px] font-mono g-ink-3 truncate">
-                        {tab.hostId} · {tab.cwd}
+                        {hostNameById.get(tab.hostId) || tab.hostId} · {tab.cwd}
                       </div>
                     </button>
                     <button

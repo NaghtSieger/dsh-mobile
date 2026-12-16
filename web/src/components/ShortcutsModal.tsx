@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect, useRef } from 'react';
 import { useAppStore } from '../store';
 import { IconClose } from './Icons';
 
@@ -19,7 +19,7 @@ const SHORTCUT_GROUPS = [
     group: '会话、模式与输入 · Chat & Composer',
     items: [
       { keys: '⌘ N / Ctrl+N', desc: '新建会话' },
-      { keys: '⌘ ⇧ N / Ctrl+Shift+N', desc: '在指定项目/工作区新建会话' },
+      { keys: '⌘ ⇧ N / Ctrl+Shift+N', desc: '新建会话（与 ⌘ N 相同，打开新建会话面板）' },
       { keys: '⌘ F / Ctrl+F', desc: '在当前对话消息与推理记录中搜索' },
       { keys: 'Shift + Tab', desc: '循环切换执行模式 (Default / Accept Edits / Auto / Plan)' },
       { keys: '⌥ M / Alt+M', desc: '反转排队策略（排队中立即插队发送 / 空闲加入队列）' },
@@ -32,6 +32,19 @@ const SHORTCUT_GROUPS = [
 
 export const ShortcutsModal: React.FC = () => {
   const { setOverlay } = useAppStore();
+  const dialogRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    dialogRef.current?.focus();
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        setOverlay(null);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [setOverlay]);
 
   return (
     <div
@@ -40,13 +53,18 @@ export const ShortcutsModal: React.FC = () => {
       onClick={() => setOverlay(null)}
     >
       <div
-        className="g-sheet border g-rule-2 rounded-[14px] p-4 w-full max-w-md space-y-3 anim-sheet max-h-[82dvh] flex flex-col"
+        ref={dialogRef}
+        role="dialog"
+        aria-modal="true"
+        aria-label="键盘快捷键一览"
+        tabIndex={-1}
+        className="g-sheet border g-rule-2 rounded-[14px] p-4 w-full max-w-md space-y-3 anim-sheet max-h-[82dvh] flex flex-col outline-none"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-center justify-between gap-2 pb-2 border-b g-rule shrink-0">
           <div className="flex items-center gap-2">
             <span className="prts-inv">KEYS</span>
-            <span className="text-[14px] font-semibold g-ink-1">官方键盘快捷键一览</span>
+            <span className="text-[14px] font-semibold g-ink-1">键盘快捷键一览</span>
           </div>
           <button
             type="button"

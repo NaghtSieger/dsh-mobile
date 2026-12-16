@@ -18,7 +18,20 @@ function gitHttpError(statusCode: number, message: string): Error & { statusCode
   return Object.assign(new Error(message), { statusCode });
 }
 
-function validateSafeGitFilePath(host: HostConfig, cwd: string, filePath: string): string {
+function shellUnavailableError(host: HostConfig): Error & {
+  statusCode: number;
+  status: number;
+  code: string;
+} {
+  return Object.assign(
+    new Error(
+      `当前 DSH 远端主机「${host.name}」未配置 SSH，暂不支持 Git 壳层操作（capability-unavailable）`
+    ),
+    { statusCode: 501, status: 501, code: 'capability-unavailable' }
+  );
+}
+
+function validateSafeGitFilePath(cwd: string, filePath: string, isLocalHost: boolean): string {
   const cleaned = filePath.trim();
   if (!cleaned || cleaned === '.' || cleaned === '..' || cleaned.includes('\0')) {
     throw gitHttpError(400, 'Invalid git file path');
@@ -37,7 +50,7 @@ function validateSafeGitFilePath(host: HostConfig, cwd: string, filePath: string
   if (isSensitivePath(normalized)) {
     throw gitHttpError(403, 'Access to sensitive path is forbidden');
   }
-  if (host.kind === 'local' && cwd) {
+  if (isLocalHost && cwd) {
     try {
       const realCwd = fs.realpathSync(cwd);
       const absTarget = path.join(cwd, normalized);
@@ -172,14 +185,22 @@ function synthesizeSemanticCommitMessage(
 export class GitInspector {
   constructor(private executor: HostExecutor) {}
 
+  private assertShellAccess(host: HostConfig): void {
+    if (!this.executor.hasShellAccess(host)) {
+      throw shellUnavailableError(host);
+    }
+  }
+
   async getStatus(host: HostConfig, cwd: string): Promise<GitStatusResult> {
+    this.assertShellAccess(host);
     if (!cwd) {
       return { isRepo: false, repoRoot: '', branch: '', files: [] };
     }
     const qCwd = shellQuote(cwd);
     const cmd = [
-      `cd ${qCwd} 2>/dev/null || exit 0`,
-      `root=$(git rev-parse --show-toplevel 2>/dev/null) || exit 0`,
+      `cd ${qCwd} 2>/dev/null || { echo "__ERROR__directory not found"; exit 0; }`,
+      `if ! git rev-parse --is-inside-work-tree >/dev/null 2>&1; then echo "__NOT_REPO__"; exit 0; fi`,
+      `root=$(git rev-parse --show-toplevel 2>/dev/null) || { echo "__NOT_REPO__"; exit 0; }`,
       `branch=$(git rev-parse --abbrev-ref HEAD 2>/dev/null || echo HEAD)`,
       `ab=$(git rev-list --left-right --count @{upstream}...HEAD 2>/dev/null || echo "")`,
       `echo "__ROOT__$root"`,
@@ -197,6 +218,8 @@ export class GitInspector {
       const lines = stdout.split(/\r?\n/);
       let repoRoot = '';
       let branch = '';
+      let sawNotRepo = false;
+      let explicitError = '';
       let ahead: number | undefined;
       let behind: number | undefined;
       let section: 'status' | 'numstat' | 'cached' = 'status';
@@ -208,6 +231,14 @@ export class GitInspector {
       const statsMap = new Map<string, { adds: number; dels: number }>();
 
       for (const line of lines) {
+        if (line.startsWith('__NOT_REPO__')) {
+          sawNotRepo = true;
+          continue;
+        }
+        if (line.startsWith('__ERROR__')) {
+          explicitError = line.slice('__ERROR__'.length).trim();
+          continue;
+        }
         if (line.startsWith('__ROOT__')) {
           repoRoot = line.slice('__ROOT__'.length).trim();
           continue;
@@ -265,8 +296,14 @@ export class GitInspector {
         }
       }
 
-      if (!repoRoot) {
+      if (sawNotRepo) {
         return { isRepo: false, repoRoot: '', branch: '', files: [] };
+      }
+      if (explicitError) {
+        throw gitHttpError(400, explicitError);
+      }
+      if (!repoRoot) {
+        throw gitHttpError(502, 'Git 仓库检测未返回有效根目录');
       }
 
       const files: GitChangedFile[] = statusEntries.map((entry) => {
@@ -296,8 +333,13 @@ export class GitInspector {
         ...(behind !== undefined ? { behind } : {}),
         files,
       };
-    } catch {
-      return { isRepo: false, repoRoot: '', branch: '', files: [] };
+    } catch (err) {
+      if (typeof err === 'object' && err !== null && 'statusCode' in err) throw err;
+      const msg = err instanceof Error ? err.message : String(err);
+      if (/not a git repository/i.test(msg)) {
+        return { isRepo: false, repoRoot: '', branch: '', files: [] };
+      }
+      throw gitHttpError(502, msg || 'Git 状态查询失败');
     }
   }
 
@@ -307,10 +349,11 @@ export class GitInspector {
     filePath: string,
     opts?: { cached?: boolean }
   ): Promise<GitDiffResult> {
+    this.assertShellAccess(host);
     if (!cwd || !filePath) {
       return { diff: '', truncated: false, ...(opts?.cached !== undefined ? { cached: opts.cached } : {}) };
     }
-    const safeFile = validateSafeGitFilePath(host, cwd, filePath);
+    const safeFile = validateSafeGitFilePath(cwd, filePath, this.executor.isLocalHost(host));
     const qCwd = shellQuote(cwd);
     const qFile = shellQuote(safeFile);
 
@@ -359,6 +402,7 @@ export class GitInspector {
   }
 
   async getAllDiffs(host: HostConfig, cwd: string, opts?: { cached?: boolean }): Promise<GitDiffResult> {
+    this.assertShellAccess(host);
     if (!cwd) return { diff: '', truncated: false };
     const qCwd = shellQuote(cwd);
     const cmd =
@@ -386,9 +430,10 @@ export class GitInspector {
   }
 
   async stageFile(host: HostConfig, cwd: string, filePath?: string, all = false): Promise<GitStatusResult> {
+    this.assertShellAccess(host);
     if (!cwd) throw gitHttpError(400, 'cwd is required');
     const qCwd = shellQuote(cwd);
-    const safeFile = !all && filePath ? validateSafeGitFilePath(host, cwd, filePath) : undefined;
+    const safeFile = !all && filePath ? validateSafeGitFilePath(cwd, filePath, this.executor.isLocalHost(host)) : undefined;
     const cmd =
       all || !safeFile
         ? `cd ${qCwd} && git add -A`
@@ -402,9 +447,10 @@ export class GitInspector {
   }
 
   async unstageFile(host: HostConfig, cwd: string, filePath?: string, all = false): Promise<GitStatusResult> {
+    this.assertShellAccess(host);
     if (!cwd) throw gitHttpError(400, 'cwd is required');
     const qCwd = shellQuote(cwd);
-    const safeFile = !all && filePath ? validateSafeGitFilePath(host, cwd, filePath) : undefined;
+    const safeFile = !all && filePath ? validateSafeGitFilePath(cwd, filePath, this.executor.isLocalHost(host)) : undefined;
     const cmd =
       all || !safeFile
         ? `cd ${qCwd} && (git reset HEAD 2>/dev/null || git rm --cached -r . 2>/dev/null || true)`
@@ -418,9 +464,10 @@ export class GitInspector {
   }
 
   async discardFile(host: HostConfig, cwd: string, filePath?: string, all = false): Promise<GitStatusResult> {
+    this.assertShellAccess(host);
     if (!cwd) throw gitHttpError(400, 'cwd is required');
     const qCwd = shellQuote(cwd);
-    const safeFile = !all && filePath ? validateSafeGitFilePath(host, cwd, filePath) : undefined;
+    const safeFile = !all && filePath ? validateSafeGitFilePath(cwd, filePath, this.executor.isLocalHost(host)) : undefined;
     let cmd: string;
     if (all || !safeFile) {
       // WB-GIT-01: Discard All resets tracked modifications AND cleans untracked files/directories
@@ -439,6 +486,7 @@ export class GitInspector {
     message: string,
     opts?: { amend?: boolean }
   ): Promise<{ ok: true; hash?: string; status: GitStatusResult }> {
+    this.assertShellAccess(host);
     const msg = message.trim();
     if (!cwd || !msg) throw gitHttpError(400, 'cwd and commit message are required');
     const qCwd = shellQuote(cwd);
@@ -466,6 +514,7 @@ export class GitInspector {
   }
 
   async listBranches(host: HostConfig, cwd: string): Promise<GitBranchInfo[]> {
+    this.assertShellAccess(host);
     if (!cwd) return [];
     const qCwd = shellQuote(cwd);
     const cmd = `cd ${qCwd} && git branch -a --format="%(HEAD)%09%(refname:short)%09%(upstream:short)%09%(upstream:track)" 2>/dev/null`;
@@ -506,6 +555,7 @@ export class GitInspector {
     branch: string,
     create = false
   ): Promise<{ ok: true; branch: string; status: GitStatusResult }> {
+    this.assertShellAccess(host);
     if (!cwd) throw gitHttpError(400, 'cwd is required');
     const safeBranch = assertSafeBranchName(branch);
     const qCwd = shellQuote(cwd);
@@ -532,6 +582,7 @@ export class GitInspector {
     branch: string,
     force = false
   ): Promise<{ ok: true; branches: GitBranchInfo[] }> {
+    this.assertShellAccess(host);
     if (!cwd) throw gitHttpError(400, 'cwd is required');
     const safeBranch = assertSafeBranchName(branch);
     const qCwd = shellQuote(cwd);
@@ -549,6 +600,7 @@ export class GitInspector {
   }
 
   async fetch(host: HostConfig, cwd: string): Promise<{ ok: true; output: string; status: GitStatusResult }> {
+    this.assertShellAccess(host);
     if (!cwd) throw gitHttpError(400, 'cwd is required');
     const qCwd = shellQuote(cwd);
     const { stdout, stderr } = await this.executor.runShell(host, `cd ${qCwd} && git fetch --all --prune`, {
@@ -563,6 +615,7 @@ export class GitInspector {
   }
 
   async pull(host: HostConfig, cwd: string): Promise<{ ok: true; output: string }> {
+    this.assertShellAccess(host);
     if (!cwd) throw gitHttpError(400, 'cwd is required');
     const qCwd = shellQuote(cwd);
     const { stdout, stderr } = await this.executor.runShell(host, `cd ${qCwd} && git pull`, {
@@ -572,6 +625,7 @@ export class GitInspector {
   }
 
   async push(host: HostConfig, cwd: string): Promise<{ ok: true; output: string }> {
+    this.assertShellAccess(host);
     if (!cwd) throw gitHttpError(400, 'cwd is required');
     const qCwd = shellQuote(cwd);
     const cmd = [
@@ -592,6 +646,7 @@ export class GitInspector {
    * WB-GIT-04: Structured commit history log with `--graph` topology prefixes.
    */
   async getLog(host: HostConfig, cwd: string, limit = 30): Promise<GitCommitInfo[]> {
+    this.assertShellAccess(host);
     if (!cwd) return [];
     const safeLimit = Math.max(1, Math.min(200, Math.floor(limit)));
     const qCwd = shellQuote(cwd);
@@ -635,6 +690,7 @@ export class GitInspector {
    * WB-GIT-04: Full historical commit inspection (changed files + stat + unified diff).
    */
   async getCommitDetail(host: HostConfig, cwd: string, sha: string): Promise<GitCommitDetail> {
+    this.assertShellAccess(host);
     if (!cwd) throw gitHttpError(400, 'cwd is required');
     const safeSha = assertSafeCommitSha(sha);
     const qCwd = shellQuote(cwd);
@@ -744,6 +800,7 @@ export class GitInspector {
     cwd: string,
     aiGenerator?: (prompt: string) => Promise<string | null>
   ): Promise<{ message: string; source: 'ai' | 'diff-analyzer' }> {
+    this.assertShellAccess(host);
     if (!cwd) throw gitHttpError(400, 'cwd is required');
     const status = await this.getStatus(host, cwd);
     if (!status.isRepo) {

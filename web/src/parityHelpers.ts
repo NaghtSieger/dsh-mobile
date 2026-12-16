@@ -10,6 +10,7 @@ import type {
   SlashCommandItem,
   ToolCallItem,
 } from './types.ts';
+import { slugifyHeadingId } from './utils.ts';
 
 export type SessionSortMode = 'last_updated' | 'last_user_prompt' | 'size' | 'custom';
 export type SessionGroupMode = 'none' | 'workspace' | 'host' | 'groupId';
@@ -750,6 +751,7 @@ export function extractMarkdownHeadings(markdown: string): HeadingTocItem[] {
   if (!markdown) return [];
   const lines = markdown.replace(/\r\n/g, '\n').split('\n');
   const headings: HeadingTocItem[] = [];
+  const seenSlugs = new Map<string, number>();
   let inFence = false;
   let fenceChar = '';
   let fenceLen = 0;
@@ -781,19 +783,22 @@ export function extractMarkdownHeadings(markdown: string): HeadingTocItem[] {
       const cleanText = hMatch[2]
         .replace(/`([^`]+)`/g, '$1')
         .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')
-        .replace(/[*_~]/g, '')
+        .replace(/\*\*([^*]+)\*\*/g, '$1')
+        .replace(/(^|[^\w])__([^_]+)__(?=[^\w]|$)/g, '$1$2')
+        .replace(/\*([^*]+)\*/g, '$1')
+        .replace(/(^|[^\w])_([^_]+)_(?=[^\w]|$)/g, '$1$2')
+        .replace(/~~([^~]+)~~/g, '$1')
         .trim();
       if (!cleanText) continue;
-      const slug = cleanText
-        .toLowerCase()
-        .replace(/[^\p{L}\p{N}\s-]/gu, '')
-        .trim()
-        .replace(/\s+/g, '-');
+      const base = slugifyHeadingId(cleanText);
+      const count = seenSlugs.get(base) || 0;
+      seenSlugs.set(base, count + 1);
+      const slug = count === 0 ? base : `${base}-${count}`;
       headings.push({
         level,
         text: cleanText,
         line: idx + 1,
-        slug: slug || `heading-${idx + 1}`,
+        slug,
       });
     }
   }
@@ -1025,7 +1030,8 @@ export function aggregateA2uiDockSurfaces(cards: A2UICardData[]): A2UICardData[]
     if (card.deleteSurface) {
       map.delete(card.deleteSurface);
     }
-    const isDocked = card.placement === 'aux_pane' || card.toolName === 'a2ui_dock';
+    const isDocked =
+      card.placement === 'aux_pane' || card.placement === 'dock' || card.toolName === 'a2ui_dock';
     if (!isDocked) continue;
     if (card.deleteSurface && (!card.payload || Object.keys(card.payload).length === 0)) {
       continue;

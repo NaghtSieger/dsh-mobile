@@ -42,10 +42,15 @@ import {
 import { isLightThemeMode } from './RichMarkdownSegments';
 
 export function resolveExtendedStepKind(tool: ToolCallItem): ExtendedCortexStepKind {
-  if (tool.extendedStepKind) return tool.extendedStepKind;
+  if (tool.extendedStepKind) {
+    // Normalize DSH-native step kinds to the extended card kinds.
+    if (tool.extendedStepKind === 'subagent') return 'invokeSubagent';
+    if (tool.extendedStepKind === 'workflow') return 'runWorkflow';
+    return tool.extendedStepKind;
+  }
   const combined = `${tool.stepKind || ''} ${tool.name || ''} ${tool.kind || ''}`.toLowerCase();
   if (/\b(?:swarm|post_message|read_board|swarm_wait)\b/.test(combined)) return 'swarm';
-  if (/\b(?:run_workflow|runworkflow)\b/.test(combined)) return 'runWorkflow';
+  if (/\b(?:run_workflow|runworkflow|workflow)\b/.test(combined)) return 'runWorkflow';
   if (/\bschedule\b/.test(combined)) return 'schedule';
   if (/\b(?:manage_task|managetask)\b/.test(combined)) return 'manageTask';
   if (/\b(?:search_web|searchweb|read_url_content)\b/.test(combined)) return 'searchWeb';
@@ -145,12 +150,12 @@ export const WordDiffViewer: React.FC<{
         <div className="flex items-center gap-2">
           <span style={{ color: 'var(--g-green)' }}>+{adds}</span>
           <span style={{ color: 'var(--g-red)' }}>−{dels}</span>
-          <span className="g-ink-4">{parsed.unified.length} lines</span>
+          <span className="g-ink-4">{parsed.unified.length} 行</span>
         </div>
         <button
           type="button"
           onClick={() => setSplitMode((v) => !v)}
-          className="g-ghost px-1.5 h-5 flex items-center gap-1 g-ink-2"
+          className="g-ghost px-2 min-w-[34px] min-h-[34px] flex items-center gap-1 g-ink-2"
         >
           <IconSplit className="w-3 h-3" />
           <span>{splitMode ? 'Unified' : 'Split'}</span>
@@ -280,7 +285,7 @@ export const SourcesCitationList: React.FC<{
   if (!sources || sources.length === 0) return null;
   return (
     <div className="pt-1 space-y-1">
-      <div className="text-[10px] font-mono g-ink-4 uppercase tracking-wider">Sources:</div>
+      <div className="text-[10px] font-mono g-ink-4 uppercase tracking-wider">来源：</div>
       <div className="flex flex-wrap gap-1.5">
         {sources.map((src, i) => {
           let domain = src.domain || '';
@@ -341,7 +346,7 @@ export const CompactionStepBanner: React.FC<{ info: CompactionStepInfo }> = ({ i
             <button
               type="button"
               onClick={() => setOpen((v) => !v)}
-              className="g-ghost px-1.5 h-5 text-[10px] g-ink-3"
+              className="g-ghost px-2 min-w-[34px] min-h-[34px] text-[10px] g-ink-3"
             >
               {open ? '收起摘要' : '查看摘要'}
             </button>
@@ -505,7 +510,7 @@ export const InlineMcpAppSlot: React.FC<{
               },
             })
           }
-          className="g-ghost px-1.5 h-6 text-[10.5px] g-cyan flex items-center gap-1 shrink-0"
+          className="g-ghost px-2 min-h-[34px] text-[10.5px] g-cyan flex items-center gap-1 shrink-0"
         >
           <IconLayers className="w-3 h-3" />
           <span>侧栏打开</span>
@@ -624,14 +629,14 @@ const SubagentStepCard: React.FC<{
 
   const statusLabel =
     status === 'working'
-      ? 'Working'
+      ? '执行中'
       : status === 'blocked'
-        ? 'Blocked · 待确认'
+        ? '已阻塞 · 待确认'
         : status === 'error'
-          ? 'Error'
+          ? '出错'
           : tool.status === 'canceled'
-            ? 'Canceled'
-            : 'Done';
+            ? '已取消'
+            : '已完成';
 
   const roleName = tool.subagentRole || tool.target || tool.name || 'Subagent';
 
@@ -685,7 +690,7 @@ const SubagentStepCard: React.FC<{
             <button
               type="button"
               onClick={() => onJumpSubagent(tool.subagentSessionId!)}
-              className="g-card g-press h-6 px-2 r-xs text-[10.5px] font-mono g-cyan hover:border-[var(--g-cyan)]"
+              className="g-card g-press min-h-[34px] px-2.5 r-xs text-[10.5px] font-mono g-cyan hover:border-[var(--g-cyan)]"
             >
               进入子代理对话 →
             </button>
@@ -695,7 +700,7 @@ const SubagentStepCard: React.FC<{
               type="button"
               onClick={() => onReferenceSession(tool.subagentSessionId!)}
               title="引用此子代理到输入框 (@conversation)"
-              className="g-ghost h-6 px-2 r-xs text-[10.5px] font-mono g-ink-3 flex items-center gap-1"
+              className="g-ghost min-h-[34px] px-2.5 r-xs text-[10.5px] font-mono g-ink-3 flex items-center gap-1"
             >
               <IconAt className="w-3 h-3" />
               <span>引用</span>
@@ -717,7 +722,7 @@ const WorkflowStepCard: React.FC<{
     const rawIn = (tool.rawInput && typeof tool.rawInput === 'object' ? tool.rawInput : {}) as Record<string, unknown>;
     const rawOut = (tool.rawOutput && typeof tool.rawOutput === 'object' ? tool.rawOutput : {}) as Record<string, unknown>;
     return {
-      description: String(rawIn.Description ?? rawIn.description ?? tool.target ?? 'Dynamic Python Workflow'),
+      description: String(rawIn.Description ?? rawIn.description ?? tool.target ?? '子代理工作流'),
       status: tool.status === 'running' ? 'running' : tool.status === 'error' ? 'error' : 'done',
       phases: Array.isArray(rawOut.phases) ? (rawOut.phases as WorkflowRunState['phases']) : [],
       logs: Array.isArray(rawOut.logs) ? (rawOut.logs as string[]) : [],
@@ -751,8 +756,9 @@ const WorkflowStepCard: React.FC<{
           <button
             type="button"
             title="引用工作流子代理"
+            aria-label="引用工作流子代理"
             onClick={() => onReferenceSession(ag.conversationId!)}
-            className="g-ghost w-6 h-6 flex items-center justify-center g-ink-3"
+            className="g-ghost min-w-[34px] min-h-[34px] flex items-center justify-center g-ink-3"
           >
             <IconAt className="w-3 h-3" />
           </button>
@@ -761,7 +767,7 @@ const WorkflowStepCard: React.FC<{
           <button
             type="button"
             onClick={() => onJumpSubagent(ag.conversationId!)}
-            className="g-card px-2 h-6 r-xs text-[10px] font-mono g-cyan"
+            className="g-card px-2.5 min-h-[34px] r-xs text-[10px] font-mono g-cyan"
           >
             查看 →
           </button>
@@ -776,7 +782,7 @@ const WorkflowStepCard: React.FC<{
         <div className="flex items-center gap-1.5 min-w-0">
           <span className="prts-inv">WORKFLOW</span>
           <span className="text-[12.5px] font-semibold g-ink-1 truncate">
-            {wf.description || 'Python Agent Workflow'}
+            {wf.description || '子代理工作流'}
           </span>
         </div>
         <span
@@ -825,7 +831,7 @@ const WorkflowStepCard: React.FC<{
             onClick={() => setShowLogs((v) => !v)}
             className="g-ghost text-[10.5px] font-mono g-ink-3"
           >
-            {showLogs ? '收起日志' : `查看 Workflow 日志 (${wf.logs.length})`}
+            {showLogs ? '收起日志' : `查看工作流日志 (${wf.logs.length})`}
           </button>
           {showLogs && (
             <pre className="mt-1 p-2 r-xs g-code border g-rule text-[10.5px] font-mono g-ink-2 max-h-40 overflow-y-auto">
@@ -851,19 +857,19 @@ const SwarmStepCard: React.FC<{
   const rawIn = (tool.rawInput && typeof tool.rawInput === 'object' ? tool.rawInput : {}) as Record<string, unknown>;
   const actionLabel =
     tool.name === 'post_message'
-      ? '发布黑板消息'
+      ? '发布子代理消息'
       : tool.name === 'read_board'
-        ? '读取协作黑板'
+        ? '读取子代理看板'
         : tool.name === 'swarm_wait'
-          ? '等待协作唤醒'
-          : `Swarm · ${String(rawIn.action || tool.target || '操作')}`;
+          ? '等待子代理唤醒'
+          : `子代理 · ${String(rawIn.action || tool.target || '操作')}`;
   const detail = String(rawIn.text || rawIn.brief || tool.output || tool.target || '').slice(0, 260);
 
   return (
     <div className="my-1 r-sm border g-rule-2 g-card p-2.5 space-y-1.5">
       <div className="flex items-center justify-between gap-2">
         <div className="flex items-center gap-1.5 min-w-0">
-          <span className="prts-inv">SWARM</span>
+          <span className="prts-inv">子代理</span>
           <span className="text-[11.5px] font-mono g-ink-1 truncate">
             {actionLabel}
             {rawIn.name ? ` (@${String(rawIn.name)})` : ''}
@@ -873,9 +879,9 @@ const SwarmStepCard: React.FC<{
           <button
             type="button"
             onClick={onOpenSwarm}
-            className="g-card g-press px-2 h-6 r-xs text-[10.5px] font-mono g-cyan shrink-0"
+            className="g-card g-press px-2.5 min-h-[34px] r-xs text-[10.5px] font-mono g-cyan shrink-0"
           >
-            打开 Swarm 面板 →
+            打开子代理面板 →
           </button>
         )}
       </div>
@@ -930,9 +936,9 @@ const ThoughtSegmentRow: React.FC<{
         <IconSpark className={streaming ? 'g-cyan' : 'g-ink-3'} />
         <span className="text-[11.5px] g-ink-2 truncate flex-1 font-mono">
           {streaming
-            ? `Thinking... ${formatElapsedSeconds(effectiveMs)}`
+            ? `思考中... ${formatElapsedSeconds(effectiveMs)}`
             : effectiveMs > 0
-              ? `Thought for ${formatElapsedSeconds(effectiveMs)}`
+              ? `已思考 ${formatElapsedSeconds(effectiveMs)}`
               : '思考推理过程'}
         </span>
         {streaming ? (
@@ -1297,7 +1303,7 @@ export const CortexStepList: React.FC<CortexStepListProps> = ({
                           </span>
                           <IconSearch className="w-3.5 h-3.5 g-cyan shrink-0" />
                           <span className="text-[11.5px] font-mono g-ink-2 truncate flex-1">
-                            Explored {entry.tools.length} files/searches
+                            已探索 {entry.tools.length} 个文件/检索
                             {sampleTargets ? ` · ${sampleTargets}` : ''}
                           </span>
                           {grpRunning ? (
@@ -1348,11 +1354,11 @@ export const CortexStepList: React.FC<CortexStepListProps> = ({
                             <span className={`g-chev ${grpOpen ? 'open' : ''} g-cyan`}>
                               <IconChevRight />
                             </span>
-                            <span className="prts-inv">AGENTS</span>
+                            <span className="prts-inv">子代理</span>
                             <span className="text-[12px] font-semibold g-ink-1 truncate">
                               {anyRunning
-                                ? `Starting ${entry.tools.length} subagents...`
-                                : `Started ${entry.tools.length} subagents`}
+                                ? `正在启动 ${entry.tools.length} 个子代理...`
+                                : `已启动 ${entry.tools.length} 个子代理`}
                             </span>
                           </span>
                           {anyRunning ? (
@@ -1436,8 +1442,16 @@ interface CortexStepItemProps {
 }
 
 const EXTENDED_BADGES: Partial<Record<ExtendedCortexStepKind, string>> = {
-  swarm: 'SWARM',
+  swarm: '子代理',
   runWorkflow: 'WORKFLOW',
+  subagent: 'AGENT',
+  workflow: 'WORKFLOW',
+  todoWrite: 'TODO',
+  goal: 'GOAL',
+  planMode: 'PLAN',
+  a2ui: 'A2UI',
+  present: 'FILE',
+  webFetch: 'FETCH',
   schedule: 'TIMER',
   manageTask: 'TASK',
   searchWeb: 'WEB',
@@ -1604,7 +1618,7 @@ const CortexStepItem: React.FC<CortexStepItemProps> = ({
           <span className="g-live-dot" />
         ) : tool.status === 'canceled' ? (
           <span className="text-[9.5px] font-mono px-1 rounded bg-[var(--g-glass-card-2)] g-ink-4">
-            CANCELED
+            已取消
           </span>
         ) : isCleared ? (
           <span className="text-[9.5px] font-mono px-1 rounded bg-[var(--g-glass-card-2)] g-ink-4">
@@ -1694,7 +1708,7 @@ const CortexStepItem: React.FC<CortexStepItemProps> = ({
                 onClick={() => void handleLoadFullStep()}
                 className="g-card px-2.5 py-1 r-xs text-[10.5px] font-mono g-cyan"
               >
-                {loadingFull ? '正在读取 transcript_full.jsonl...' : '加载完整未截断输出 (transcript_full.jsonl)'}
+                {loadingFull ? '正在读取完整步骤输出...' : '加载完整未截断输出'}
               </button>
             )}
           </div>

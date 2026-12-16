@@ -57,8 +57,6 @@
 	<string>ENDLINK 需要麦克风权限用于语音输入与听写发送指令。</string>
 	<key>NSPhotoLibraryUsageDescription</key>
 	<string>ENDLINK 需要相册权限用于向 AI 会话发送截图与图片。</string>
-	<key>NSSpeechRecognitionUsageDescription</key>
-	<string>ENDLINK 需要语音识别权限用于将语音实时转录为对话输入。</string>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>

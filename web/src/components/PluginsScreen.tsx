@@ -33,7 +33,6 @@ import {
   IconExternal,
   IconFolder,
   IconKey,
-  IconLayers,
   IconLink,
   IconPlay,
   IconPlus,
@@ -199,36 +198,92 @@ function detectBrowserTimezone(): string {
   }
 }
 
+/** Split leading YAML frontmatter from markdown body while preserving unknown keys. */
+function splitMarkdownFrontmatter(raw: string): { fmLines: string[]; body: string; hasFrontmatter: boolean } {
+  const text = raw.replace(/^\uFEFF/, '');
+  const match = text.match(/^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/);
+  if (!match) return { fmLines: [], body: text.trim(), hasFrontmatter: false };
+  return {
+    fmLines: match[1].split(/\r?\n/),
+    body: text.slice(match[0].length).trim(),
+    hasFrontmatter: true,
+  };
+}
+
+/** Update/merge top-level YAML frontmatter keys; `null` removes a key. */
+function applyFrontmatterUpdates(
+  fmLines: string[],
+  updates: Array<[string, string | null]>,
+): string[] {
+  const updateByKey = new Map(updates.map(([key, value]) => [key.toLowerCase(), { key, value }]));
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const line of fmLines) {
+    const match = line.match(/^([A-Za-z0-9_-]+)\s*:/);
+    if (match) {
+      const lower = match[1].toLowerCase();
+      const update = updateByKey.get(lower);
+      if (update) {
+        seen.add(lower);
+        if (update.value !== null) out.push(`${update.key}: ${update.value}`);
+        continue;
+      }
+    }
+    out.push(line);
+  }
+  for (const [key, value] of updates) {
+    const lower = key.toLowerCase();
+    if (!seen.has(lower) && value !== null) out.push(`${key}: ${value}`);
+  }
+  return out;
+}
+
+function mergeFrontmatterMarkdown(
+  raw: string,
+  updates: Array<[string, string | null]>,
+  defaultBody: string,
+): string {
+  const { fmLines, body, hasFrontmatter } = splitMarkdownFrontmatter(raw);
+  const mergedLines = applyFrontmatterUpdates(hasFrontmatter ? fmLines : [], updates);
+  const finalBody = body || defaultBody;
+  return ['---', ...mergedLines, '---', '', finalBody].join('\n');
+}
+
 function buildRuleMarkdown(
   body: string,
   meta: { trigger: RuleItem['trigger']; description: string; globs: string },
 ): string {
-  const cleanBody = body.replace(/^---[\s\S]*?---\r?\n?/, '').trim();
-  const lines = ['---'];
-  if (meta.trigger) lines.push(`trigger: ${meta.trigger}`);
-  if (meta.description.trim()) lines.push(`description: ${JSON.stringify(meta.description.trim())}`);
   const globArr = meta.globs
     .split(',')
     .map((g) => g.trim())
     .filter(Boolean);
-  if (globArr.length > 0) {
-    lines.push(`globs: [${globArr.map((g) => JSON.stringify(g)).join(', ')}]`);
-  }
-  lines.push('---', '', cleanBody);
-  return lines.join('\n');
+  const updates: Array<[string, string | null]> = [
+    ['trigger', meta.trigger || 'always_on'],
+    ['description', meta.description.trim() ? JSON.stringify(meta.description.trim()) : null],
+    ['globs', globArr.length > 0 ? `[${globArr.map((g) => JSON.stringify(g)).join(', ')}]` : null],
+  ];
+  return mergeFrontmatterMarkdown(body, updates, '');
 }
 
 function buildSkillMarkdown(
   body: string,
   meta: { name: string; description: string; inputHint: string; disableSlashCommand: boolean },
 ): string {
-  const cleanBody = body.replace(/^---[\s\S]*?---\r?\n?/, '').trim();
-  const lines = ['---', `name: ${meta.name.trim()}`];
-  if (meta.description.trim()) lines.push(`description: ${JSON.stringify(meta.description.trim())}`);
-  if (meta.inputHint.trim()) lines.push(`input-hint: ${JSON.stringify(meta.inputHint.trim())}`);
-  if (meta.disableSlashCommand) lines.push('disable-slash-command: true');
-  lines.push('---', '', cleanBody || `# ${meta.name.trim()}\n`);
-  return lines.join('\n');
+  const { fmLines, hasFrontmatter } = splitMarkdownFrontmatter(body);
+  const existingKeys = (hasFrontmatter ? fmLines : [])
+    .map((line) => line.match(/^([A-Za-z0-9_-]+)\s*:/)?.[1]?.toLowerCase())
+    .filter((k): k is string => Boolean(k));
+  const hintValue = meta.inputHint.trim() ? JSON.stringify(meta.inputHint.trim()) : null;
+  const updates: Array<[string, string | null]> = [
+    ['name', meta.name.trim()],
+    ['description', meta.description.trim() ? JSON.stringify(meta.description.trim()) : null],
+  ];
+  if (existingKeys.includes('argument-hint')) updates.push(['argument-hint', hintValue]);
+  if (!existingKeys.includes('argument-hint') || existingKeys.includes('input-hint')) {
+    updates.push(['input-hint', hintValue]);
+  }
+  updates.push(['disable-slash-command', meta.disableSlashCommand ? 'true' : null]);
+  return mergeFrontmatterMarkdown(body, updates, `# ${meta.name.trim()}\n`);
 }
 
 function buildAgentMarkdown(
@@ -244,25 +299,46 @@ function buildAgentMarkdown(
     excludeDefaultComponents: boolean;
   },
 ): string {
-  const cleanBody = body.replace(/^---[\s\S]*?---\r?\n?/, '').trim();
-  const lines = ['---', `name: ${meta.name.trim()}`];
-  if (meta.description.trim()) lines.push(`description: ${JSON.stringify(meta.description.trim())}`);
-  if (meta.model.trim()) lines.push(`model: ${meta.model.trim()}`);
-  lines.push(`subagent: ${meta.subagent ? 'true' : 'false'}`);
-  if (meta.mainAgent) lines.push('mainAgent: true');
-  if (meta.excludeDefaultComponents) lines.push('excludeDefaultComponents: true');
   const tools = meta.toolsCsv.split(',').map((s) => s.trim()).filter(Boolean);
-  if (tools.length > 0) lines.push(`tools: [${tools.map((t) => JSON.stringify(t)).join(', ')}]`);
   const skills = meta.skillsCsv.split(',').map((s) => s.trim()).filter(Boolean);
-  if (skills.length > 0) lines.push(`skills: [${skills.map((s) => JSON.stringify(s)).join(', ')}]`);
-  lines.push('---', '', cleanBody || `You are ${meta.name.trim()}, a specialized Antigravity agent.`);
-  return lines.join('\n');
+  const updates: Array<[string, string | null]> = [
+    ['name', meta.name.trim()],
+    ['description', meta.description.trim() ? JSON.stringify(meta.description.trim()) : null],
+    ['model', meta.model.trim() ? meta.model.trim() : null],
+    ['subagent', meta.subagent ? 'true' : 'false'],
+    ['mainAgent', meta.mainAgent ? 'true' : null],
+    ['excludeDefaultComponents', meta.excludeDefaultComponents ? 'true' : null],
+    ['tools', tools.length > 0 ? `[${tools.map((t) => JSON.stringify(t)).join(', ')}]` : null],
+    ['skills', skills.length > 0 ? `[${skills.map((s) => JSON.stringify(s)).join(', ')}]` : null],
+  ];
+  return mergeFrontmatterMarkdown(
+    body,
+    updates,
+    `You are ${meta.name.trim()}, a specialized ENDLINK agent.`,
+  );
+}
+
+function isSkillReadOnly(item: SkillItem): boolean {
+  return Boolean(
+    item.isBuiltin ||
+      item.scope === 'plugin' ||
+      item.originScope === 'plugin' ||
+      item.originScope === 'builtin',
+  );
+}
+
+function isRuleReadOnly(item: RuleItem): boolean {
+  return item.scope === 'plugin' || item.originScope === 'plugin';
+}
+
+function isAgentReadOnly(item: CustomAgentItem): boolean {
+  return item.scope === 'plugin' || item.scope === 'builtin';
 }
 
 const TIER_LABELS: Record<number, string> = {
-  1: 'Tier 1 · 全局 Global (GEMINI.md / AGENTS.md)',
+  1: 'Tier 1 · 全局 Global (AGENTS.md)',
   2: 'Tier 2 · 插件 Plugin (rules/AGENTS.md)',
-  3: 'Tier 3 · 父级目录 Ancestor (GEMINI.md / AGENTS.md)',
+  3: 'Tier 3 · 父级目录 Ancestor (AGENTS.md)',
   4: 'Tier 4 · 工作区 Workspace (.agents/rules/*.md)',
   5: 'Tier 5 · 子目录按需 Subdirectory (.agents/rules/*.md)',
 };
@@ -296,10 +372,7 @@ export const PluginsScreen: React.FC = () => {
     removeMcpServer,
     refreshMcpServers,
     refreshAutomations,
-    createAutomation,
-    updateAutomation,
     deleteAutomation,
-    runAutomation,
     refreshUsage,
     refreshBootstrap,
     selectSession,
@@ -307,8 +380,14 @@ export const PluginsScreen: React.FC = () => {
   } = useAppStore();
 
   const [selectedHostId, setSelectedHostId] = useState<string>(
-    () => activeSession?.hostId || hosts[0]?.id || 'local',
+    () => activeSession?.hostId || hosts[0]?.id || '',
   );
+  useEffect(() => {
+    if (hosts.length === 0) return;
+    if (!selectedHostId || !hosts.some((h) => h.id === selectedHostId)) {
+      setSelectedHostId(hosts[0].id);
+    }
+  }, [hosts, selectedHostId]);
   const selectedHost = useMemo(
     () => hosts.find((h) => h.id === selectedHostId) || hosts[0],
     [hosts, selectedHostId],
@@ -353,6 +432,11 @@ export const PluginsScreen: React.FC = () => {
   const [pluginsSubView, setPluginsSubView] = useState<PluginsSubView>('installed');
   const [expandedPluginKey, setExpandedPluginKey] = useState<string | null>(null);
   const [pluginDetails, setPluginDetails] = useState<Record<string, PluginInfo>>({});
+  const [pluginInspections, setPluginInspections] = useState<Record<string, unknown>>({});
+  const [pluginDetailErrors, setPluginDetailErrors] = useState<Record<string, string>>({});
+  const [ecoError, setEcoError] = useState<string | null>(null);
+  const [customError, setCustomError] = useState<string | null>(null);
+  const [marketError, setMarketError] = useState<string | null>(null);
 
   // Marketplace catalog state (ECO-PLUG-01)
   const [marketQuery, setMarketQuery] = useState('');
@@ -409,6 +493,7 @@ export const PluginsScreen: React.FC = () => {
   const [mcpEnvText, setMcpEnvText] = useState('');
   const [mcpHeadersText, setMcpHeadersText] = useState('');
   const [expandedMcp, setExpandedMcp] = useState<string | null>(null);
+  const [mcpResourceErrors, setMcpResourceErrors] = useState<Record<string, string>>({});
   const [mcpInspectTab, setMcpInspectTab] = useState<'tools' | 'resources' | 'prompts'>('tools');
   const [expandedToolSchema, setExpandedToolSchema] = useState<string | null>(null);
   const [mcpResourcesByServer, setMcpResourcesByServer] = useState<Record<string, McpResourceInfo[]>>({});
@@ -491,37 +576,73 @@ export const PluginsScreen: React.FC = () => {
   const [autoExtraWorkspaces, setAutoExtraWorkspaces] = useState('');
   const [autoPrompt, setAutoPrompt] = useState('');
   const [expandedRunsId, setExpandedRunsId] = useState<string | null>(null);
+  const [autoStatus, setAutoStatus] = useState<{ level: 'info' | 'error'; message: string } | null>(null);
+  const [autoRunBusyId, setAutoRunBusyId] = useState<string | null>(null);
+  const [autoSaving, setAutoSaving] = useState(false);
 
   const pluginsDisabled = Boolean(marketplace?.pluginsDisabled);
   const marketplaceDisabled = Boolean(marketplace?.marketplaceDisabled);
 
   const loadCustomizations = useCallback(async () => {
-    const [sk, ru, ag, hk, wf] = await Promise.all([
-      api.listSkills(selectedHostId, selectedWorkspace).catch(() => []),
-      api.listRules(selectedHostId, selectedWorkspace).catch(() => []),
-      api.listAgents(selectedHostId, selectedWorkspace).catch(() => []),
-      api.listHooks(selectedHostId, selectedWorkspace).catch(() => []),
-      api.listWorkflows(selectedHostId, selectedWorkspace).catch(() => []),
+    setCustomError(null);
+    const [skRes, ruRes, agRes, hkRes, wfRes] = await Promise.allSettled([
+      api.listSkills(selectedHostId, selectedWorkspace),
+      api.listRules(selectedHostId, selectedWorkspace),
+      api.listAgents(selectedHostId, selectedWorkspace),
+      api.listHooks(selectedHostId, selectedWorkspace),
+      api.listWorkflows(selectedHostId, selectedWorkspace),
     ]);
-    setSkills(sk);
-    setRules(ru);
-    setAgents(ag);
-    setHooks(hk);
-    setWorkflows(wf);
+    const failures: string[] = [];
+    if (skRes.status === 'fulfilled') setSkills(skRes.value);
+    else failures.push('Skills');
+    if (ruRes.status === 'fulfilled') setRules(ruRes.value);
+    else failures.push('Rules');
+    if (agRes.status === 'fulfilled') setAgents(agRes.value);
+    else failures.push('Subagents');
+    if (hkRes.status === 'fulfilled') setHooks(hkRes.value);
+    else failures.push('Hooks');
+    if (wfRes.status === 'fulfilled') setWorkflows(wfRes.value);
+    else failures.push('Workflows');
+    if (failures.length > 0) {
+      const first =
+        [skRes, ruRes, agRes, hkRes, wfRes].find((r) => r.status === 'rejected') as
+          | PromiseRejectedResult
+          | undefined;
+      setCustomError(
+        `部分定制项加载失败：${failures.join('、')}${first?.reason instanceof Error ? ` — ${first.reason.message}` : ''}`,
+      );
+    }
   }, [selectedHostId, selectedWorkspace]);
 
   const loadPluginEcosystemMeta = useCallback(async () => {
-    const [accs, entrypoints] = await Promise.all([
-      api.getPluginAccounts(selectedHostId).catch(() => []),
-      api.listMcpAppEntrypoints(selectedHostId, selectedWorkspace).catch(() => []),
+    setEcoError(null);
+    const [accRes, epRes] = await Promise.allSettled([
+      api.getPluginAccounts(selectedHostId),
+      api.listMcpAppEntrypoints(selectedHostId, selectedWorkspace),
     ]);
-    setPluginAccounts(accs);
-    setMcpEntrypoints(entrypoints);
+    const failures: string[] = [];
+    if (accRes.status === 'fulfilled') setPluginAccounts(accRes.value);
+    else {
+      setPluginAccounts([]);
+      failures.push('插件账号');
+    }
+    if (epRes.status === 'fulfilled') setMcpEntrypoints(epRes.value);
+    else {
+      setMcpEntrypoints([]);
+      failures.push('MCP App 入口');
+    }
+    if (failures.length > 0) {
+      const first = accRes.status === 'rejected' ? accRes.reason : epRes.status === 'rejected' ? epRes.reason : null;
+      setEcoError(
+        `加载失败：${failures.join('、')}${first instanceof Error ? ` — ${first.message}` : ''}`,
+      );
+    }
   }, [selectedHostId, selectedWorkspace]);
 
   const loadMarketplace = useCallback(
     async (refresh = false) => {
       setMarketLoading(true);
+      setMarketError(null);
       try {
         const res = await api.getMarketplace({
           q: marketQuery.trim() || undefined,
@@ -530,7 +651,8 @@ export const PluginsScreen: React.FC = () => {
           refresh,
         });
         setMarketplace(res);
-      } catch {
+      } catch (err) {
+        setMarketError(err instanceof Error ? err.message : '加载 Agent Marketplace 失败');
         setMarketplace((prev) => prev || { shelves: [], entries: [] });
       } finally {
         setMarketLoading(false);
@@ -569,19 +691,47 @@ export const PluginsScreen: React.FC = () => {
   }, [tab, pluginsSubView, marketQuery, marketKind, selectedHostId, loadMarketplace]);
 
   // Handle customization://<dir> deep-link focus (ECO-PLUG-02)
+  const loadPluginDetail = useCallback(
+    async (pluginKey: string) => {
+      const hostId = selectedHostId;
+      const cacheKey = `${hostId}:${pluginKey}`;
+      setPluginDetailErrors((prev) => ({ ...prev, [cacheKey]: '' }));
+      const [detailRes, inspectRes] = await Promise.allSettled([
+        api.getPluginDetail(pluginKey, hostId),
+        api.inspectPlugin(pluginKey, hostId),
+      ]);
+      const errors: string[] = [];
+      if (detailRes.status === 'fulfilled') {
+        setPluginDetails((prev) => ({ ...prev, [cacheKey]: detailRes.value }));
+      } else {
+        errors.push(
+          detailRes.reason instanceof Error ? detailRes.reason.message : '插件详情加载失败',
+        );
+      }
+      if (inspectRes.status === 'fulfilled') {
+        if (inspectRes.value?.inspection !== undefined) {
+          setPluginInspections((prev) => ({ ...prev, [cacheKey]: inspectRes.value.inspection }));
+        }
+      } else {
+        errors.push(inspectRes.reason instanceof Error ? inspectRes.reason.message : '插件 inspect 失败');
+      }
+      if (errors.length > 0) {
+        setPluginDetailErrors((prev) => ({ ...prev, [cacheKey]: errors.join(' · ') }));
+      }
+    },
+    [selectedHostId],
+  );
+
   const focusPluginByDir = useCallback(
     (dir: string) => {
       if (!dir) return;
       setPluginsSubView('installed');
       const matched = plugins.find((p) => p.dir === dir || p.name === dir || p.id === dir);
       const key = matched ? matched.dir || matched.name : dir;
-      setExpandedPluginKey(key);
-      void api
-        .getPluginDetail(key, selectedHostId)
-        .then((detail) => setPluginDetails((prev) => ({ ...prev, [key]: detail })))
-        .catch(() => undefined);
+      setExpandedPluginKey(`${selectedHostId}:${key}`);
+      void loadPluginDetail(key);
     },
-    [plugins, selectedHostId],
+    [plugins, selectedHostId, loadPluginDetail],
   );
 
   useEffect(() => {
@@ -635,18 +785,14 @@ export const PluginsScreen: React.FC = () => {
 
   const handleExpandPlugin = async (p: PluginInfo) => {
     const key = p.dir || p.name;
-    if (expandedPluginKey === key) {
+    const cacheKey = `${selectedHostId}:${key}`;
+    if (expandedPluginKey === cacheKey) {
       setExpandedPluginKey(null);
       return;
     }
-    setExpandedPluginKey(key);
-    if (!pluginDetails[key]) {
-      try {
-        const detail = await api.getPluginDetail(key, selectedHostId);
-        setPluginDetails((prev) => ({ ...prev, [key]: detail }));
-      } catch {
-        // fallback to summary fields
-      }
+    setExpandedPluginKey(cacheKey);
+    if (!pluginDetails[cacheKey] || !(cacheKey in pluginInspections)) {
+      await loadPluginDetail(key);
     }
   };
 
@@ -1018,16 +1164,35 @@ export const PluginsScreen: React.FC = () => {
   };
 
   const handleExpandMcp = async (server: McpServerInfo) => {
-    if (expandedMcp === server.name) {
+    const mcpKey = `${selectedHostId}:${server.name}`;
+    if (expandedMcp === mcpKey) {
       setExpandedMcp(null);
       return;
     }
-    setExpandedMcp(server.name);
-    if (!mcpResourcesByServer[server.name]) {
-      const fetched = await api.listMcpResources(server.name, selectedHostId).catch(() => []);
+    setExpandedMcp(mcpKey);
+    if (!mcpResourcesByServer[mcpKey]) {
+      await loadMcpResources(server);
+    }
+  };
+
+  const loadMcpResources = async (server: McpServerInfo) => {
+    const hostId = selectedHostId;
+    const mcpKey = `${hostId}:${server.name}`;
+    setMcpResourceErrors((prev) => ({ ...prev, [mcpKey]: '' }));
+    try {
+      const fetched = await api.listMcpResources(server.name, hostId);
       setMcpResourcesByServer((prev) => ({
         ...prev,
-        [server.name]: fetched.length > 0 ? fetched : server.resources || [],
+        [mcpKey]: fetched.length > 0 ? fetched : server.resources || [],
+      }));
+    } catch (err) {
+      setMcpResourcesByServer((prev) => ({
+        ...prev,
+        [mcpKey]: server.resources || [],
+      }));
+      setMcpResourceErrors((prev) => ({
+        ...prev,
+        [mcpKey]: err instanceof Error ? err.message : '读取 MCP 资源失败',
       }));
     }
   };
@@ -1095,16 +1260,12 @@ export const PluginsScreen: React.FC = () => {
     if (!customName.trim() || customReadOnly) return;
     try {
       if (customKind === 'skills') {
-        const hasFrontmatter = /^---\r?\n/.test(customContent.trim());
-        const finalContent =
-          !hasFrontmatter && (skillDesc.trim() || skillHint.trim() || skillDisableSlash)
-            ? buildSkillMarkdown(customContent, {
-                name: customName.trim(),
-                description: skillDesc,
-                inputHint: skillHint,
-                disableSlashCommand: skillDisableSlash,
-              })
-            : customContent;
+        const finalContent = buildSkillMarkdown(customContent, {
+          name: customName.trim(),
+          description: skillDesc,
+          inputHint: skillHint,
+          disableSlashCommand: skillDisableSlash,
+        });
         const list = await api.saveSkill({
           name: customName.trim(),
           content: finalContent,
@@ -1117,15 +1278,11 @@ export const PluginsScreen: React.FC = () => {
         });
         setSkills(list);
       } else if (customKind === 'rules') {
-        const hasFrontmatter = /^---\r?\n/.test(customContent.trim());
-        const finalContent =
-          !hasFrontmatter && (ruleTrigger !== 'always_on' || ruleDesc.trim() || ruleGlobs.trim())
-            ? buildRuleMarkdown(customContent, {
-                trigger: ruleTrigger,
-                description: ruleDesc,
-                globs: ruleGlobs,
-              })
-            : customContent;
+        const finalContent = buildRuleMarkdown(customContent, {
+          trigger: ruleTrigger,
+          description: ruleDesc,
+          globs: ruleGlobs,
+        });
         const list = await api.saveRule({
           name: customName.trim(),
           content: finalContent,
@@ -1141,19 +1298,16 @@ export const PluginsScreen: React.FC = () => {
         });
         setRules(list);
       } else if (customKind === 'agents') {
-        const hasFrontmatter = /^---\r?\n/.test(customContent.trim());
-        const finalContent = !hasFrontmatter
-          ? buildAgentMarkdown(customContent, {
-              name: customName.trim(),
-              description: agentDesc,
-              model: agentModel,
-              subagent: agentSubagent,
-              mainAgent: agentMainAgent,
-              toolsCsv: agentToolsCsv,
-              skillsCsv: agentSkillsCsv,
-              excludeDefaultComponents: agentExcludeDefaults,
-            })
-          : customContent;
+        const finalContent = buildAgentMarkdown(customContent, {
+          name: customName.trim(),
+          description: agentDesc,
+          model: agentModel,
+          subagent: agentSubagent,
+          mainAgent: agentMainAgent,
+          toolsCsv: agentToolsCsv,
+          skillsCsv: agentSkillsCsv,
+          excludeDefaultComponents: agentExcludeDefaults,
+        });
         const list = await api.saveAgent({
           name: customName.trim(),
           content: finalContent,
@@ -1187,6 +1341,10 @@ export const PluginsScreen: React.FC = () => {
   };
 
   const handleToggleSkillEnabled = async (item: SkillItem) => {
+    if (isSkillReadOnly(item)) {
+      showToast('内置或插件提供的 Skill 为只读项，请通过启用/停用对应插件管理', 'warning');
+      return;
+    }
     const nextEnabled = item.enabled === false;
     try {
       const list = await api.saveSkill({
@@ -1199,13 +1357,17 @@ export const PluginsScreen: React.FC = () => {
         scope: item.scope === 'workspace' ? 'workspace' : 'global',
       });
       setSkills(list);
-      showToast(`${item.name} 已${nextEnabled ? '启用' : '停用'} (skills.json)`);
+      showToast(`${item.name} 已${nextEnabled ? '启用' : '停用'}`);
     } catch (err) {
       showToast(err instanceof Error ? err.message : '切换 Skill 状态失败', 'error');
     }
   };
 
   const handleToggleRuleEnabled = async (item: RuleItem) => {
+    if (isRuleReadOnly(item)) {
+      showToast('插件或内置 Rule 为只读项，无法切换启用状态', 'warning');
+      return;
+    }
     const nextEnabled = item.enabled === false;
     try {
       const list = await api.saveRule({
@@ -1218,13 +1380,17 @@ export const PluginsScreen: React.FC = () => {
         scope: item.scope === 'workspace' ? 'workspace' : 'global',
       });
       setRules(list);
-      showToast(`${item.name} 已${nextEnabled ? '启用' : '停用'} (rules.json)`);
+      showToast(`${item.name} 已${nextEnabled ? '启用' : '停用'}`);
     } catch (err) {
       showToast(err instanceof Error ? err.message : '切换 Rule 状态失败', 'error');
     }
   };
 
   const handleToggleAgentEnabled = async (item: CustomAgentItem) => {
+    if (isAgentReadOnly(item)) {
+      showToast('插件或内置 Subagent 为只读项，无法切换启用状态', 'warning');
+      return;
+    }
     const nextEnabled = item.enabled === false;
     try {
       const list = await api.saveAgent({
@@ -1237,7 +1403,7 @@ export const PluginsScreen: React.FC = () => {
         scope: item.scope === 'workspace' ? 'workspace' : 'global',
       });
       setAgents(list);
-      showToast(`${item.name} 已${nextEnabled ? '启用' : '停用'} (agents.json)`);
+      showToast(`${item.name} 已${nextEnabled ? '启用' : '停用'}`);
     } catch (err) {
       showToast(err instanceof Error ? err.message : '切换 Agent 状态失败', 'error');
     }
@@ -1479,18 +1645,78 @@ export const PluginsScreen: React.FC = () => {
       enabled: editingTrigger ? editingTrigger.enabled : true,
     };
 
-    if (editingTrigger) {
-      await updateAutomation(editingTrigger.id, payload);
-      setAutoFormOpen(false);
-      setEditingTrigger(null);
-      showToast('已更新定时任务 (同步 sidecar.json)');
-      return;
-    }
-    const ok = await createAutomation(payload);
-    if (ok) {
+    setAutoSaving(true);
+    setAutoStatus(null);
+    try {
+      if (editingTrigger) {
+        if (editingTrigger.source === 'dsh') {
+          await api.updateAutomation(editingTrigger.id, {
+            hostId: editingTrigger.hostId || payload.hostId,
+            enabled: payload.enabled,
+            ...(editingTrigger.updatedAt ? { expectedUpdatedAt: editingTrigger.updatedAt } : {}),
+            patch: payload as unknown as Record<string, unknown>,
+          } as unknown as Partial<AutomationTrigger>);
+        } else {
+          await api.updateAutomation(editingTrigger.id, payload);
+        }
+        await refreshAutomations();
+        setAutoFormOpen(false);
+        setEditingTrigger(null);
+        setAutoStatus({ level: 'info', message: `已更新 DSH 定时任务：${payload.name}` });
+        showToast('已更新 DSH 定时任务');
+        return;
+      }
+      const created = await api.createAutomation(payload);
+      await refreshAutomations();
+      const createdName = created?.name || payload.name;
       setAutoFormOpen(false);
       setAutoName('');
       setAutoPrompt('');
+      setAutoStatus({ level: 'info', message: `已创建定时任务：${createdName}` });
+      showToast(`已创建定时任务：${createdName}`);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : '保存定时任务失败';
+      setAutoStatus({ level: 'error', message: `${editingTrigger ? '更新' : '创建'}定时任务失败：${msg}` });
+      showToast(msg, 'error');
+    } finally {
+      setAutoSaving(false);
+    }
+  };
+
+  const handleRunAutomationNow = async (t: AutomationTrigger) => {
+    setAutoRunBusyId(t.id);
+    setAutoStatus(null);
+    try {
+      const res = await api.runAutomation(t.id);
+      await refreshAutomations();
+      const name = res?.name || t.name;
+      setAutoStatus({ level: 'info', message: `已触发执行：${name}` });
+      showToast(`已触发执行：${name}`);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : '触发执行失败';
+      setAutoStatus({ level: 'error', message: `立即运行失败（${t.name}）：${msg}` });
+      showToast(msg, 'error');
+    } finally {
+      setAutoRunBusyId(null);
+    }
+  };
+
+  const handleToggleAutomationEnabled = async (t: AutomationTrigger) => {
+    const nextEnabled = !t.enabled;
+    try {
+      await api.updateAutomation(t.id, {
+        hostId: t.hostId,
+        enabled: nextEnabled,
+      });
+      await refreshAutomations();
+      setAutoStatus({
+        level: 'info',
+        message: `${t.name} 已${nextEnabled ? '启用' : '暂停'}`,
+      });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : '更新任务状态失败';
+      setAutoStatus({ level: 'error', message: `更新定时任务失败：${msg}` });
+      showToast(msg, 'error');
     }
   };
 
@@ -1704,6 +1930,22 @@ export const PluginsScreen: React.FC = () => {
               </div>
             )}
 
+            {ecoError && (
+              <div
+                className="g-card r-sm p-2.5 border flex items-center justify-between gap-2 text-[11px] font-mono text-rose-400"
+                style={{ borderColor: 'var(--g-red)', background: 'var(--g-red-soft)' }}
+              >
+                <span className="break-words">{ecoError}</span>
+                <button
+                  type="button"
+                  onClick={() => void loadPluginEcosystemMeta()}
+                  className="g-card h-6 px-2 r-xs text-[10px] font-mono g-cyan shrink-0"
+                >
+                  重试
+                </button>
+              </div>
+            )}
+
             {pluginsSubView !== 'mcp' && (
             <section className="space-y-2.5">
               {/* Compact Inline Sub-Actions Bar */}
@@ -1794,7 +2036,7 @@ export const PluginsScreen: React.FC = () => {
                     <div className="g-card r-sm p-2.5 space-y-1.5">
                       <div className="flex items-center justify-between text-[10.5px] font-mono g-cyan">
                         <div className="flex items-center gap-2">
-                          <span>agy plugin validate</span>
+                          <span>校验插件</span>
                           <label className="flex items-center gap-1 g-ink-3 cursor-pointer">
                             <input
                               type="checkbox"
@@ -1829,8 +2071,12 @@ export const PluginsScreen: React.FC = () => {
                     ) : (
                       plugins.map((p) => {
                         const key = p.dir || p.name;
-                        const detail = pluginDetails[key] || p;
-                        const isExpanded = expandedPluginKey === key;
+                        const cacheKey = `${selectedHostId}:${key}`;
+                        const detail = pluginDetails[cacheKey] || p;
+                        const isExpanded = expandedPluginKey === cacheKey;
+                        const detailError = pluginDetailErrors[cacheKey];
+                        const inspection = pluginInspections[cacheKey];
+                        const hasInspection = cacheKey in pluginInspections;
                         const isBuiltin = Boolean(p.isBuiltin || p.scope === 'builtin');
                         const matchingProviders = pluginAccounts.filter(
                           (pa) => pa.pluginDir === key || pa.pluginName === p.name,
@@ -1969,6 +2215,23 @@ export const PluginsScreen: React.FC = () => {
                             {/* Expanded Plugin Detail Drawer (ECO-PLUG-03) */}
                             {isExpanded && (
                               <div className="pt-2 border-t g-rule space-y-2.5 text-[11.5px]">
+                                {detailError && (
+                                  <div className="p-2 r-xs text-[10.5px] font-mono text-rose-400 border border-[var(--g-red)] bg-[var(--g-red-soft)] flex items-center justify-between gap-2">
+                                    <span className="break-words">插件详情加载失败：{detailError}</span>
+                                    <button
+                                      type="button"
+                                      onClick={() => void loadPluginDetail(key)}
+                                      className="g-card h-6 px-2 r-xs text-[10px] font-mono g-cyan shrink-0"
+                                    >
+                                      重试
+                                    </button>
+                                  </div>
+                                )}
+                                {!hasInspection && !detailError && (
+                                  <div className="text-[10.5px] font-mono g-ink-3">
+                                    正在读取插件详情与 inspect 信息...
+                                  </div>
+                                )}
                                 <div className="flex flex-wrap items-center gap-3 text-[10.5px] font-mono g-ink-3">
                                   <span>目录: customization://{key}</span>
                                   {detail.author && <span>作者: {detail.author}</span>}
@@ -2081,6 +2344,17 @@ export const PluginsScreen: React.FC = () => {
                                     </pre>
                                   </div>
                                 )}
+                                {/* Rich DSH pluginManager/inspect details */}
+                                {inspection !== undefined && (
+                                  <div className="space-y-1">
+                                    <div className="text-[10.5px] font-mono g-ink-3">
+                                      插件检查详情 (pluginManager/inspect)
+                                    </div>
+                                    <pre className="m-0 p-2.5 r-xs g-code border g-rule text-[10.5px] font-mono g-ink-2 whitespace-pre-wrap max-h-40 overflow-y-auto phone-scroll select-text">
+                                      {JSON.stringify(inspection, null, 2)}
+                                    </pre>
+                                  </div>
+                                )}
                               </div>
                             )}
                           </div>
@@ -2102,6 +2376,21 @@ export const PluginsScreen: React.FC = () => {
                     </div>
                   ) : (
                     <>
+                      {marketError && (
+                        <div
+                          className="g-card r-sm p-2.5 border flex items-center justify-between gap-2 text-[11px] font-mono text-rose-400"
+                          style={{ borderColor: 'var(--g-red)', background: 'var(--g-red-soft)' }}
+                        >
+                          <span className="break-words">市集加载失败：{marketError}</span>
+                          <button
+                            type="button"
+                            onClick={() => void loadMarketplace(true)}
+                            className="g-card h-6 px-2 r-xs text-[10px] font-mono g-cyan shrink-0"
+                          >
+                            重试
+                          </button>
+                        </div>
+                      )}
                       <div className="flex items-center gap-1.5">
                         <div className="flex-1 h-8 px-2.5 rounded-lg bg-[var(--g-glass-card)] border g-rule-2 flex items-center gap-1.5">
                           <IconSearch className="w-3.5 h-3.5 g-ink-3 shrink-0" />
@@ -2187,7 +2476,7 @@ export const PluginsScreen: React.FC = () => {
                                       }
                                       className="text-[10.5px] font-mono g-cyan shrink-0 hover:underline"
                                     >
-                                      {showAll ? '收起' : `Show ${hiddenCount} more`}
+                                      {showAll ? '收起' : `展开其余 ${hiddenCount} 个`}
                                     </button>
                                   )}
                                 </div>
@@ -2218,8 +2507,7 @@ export const PluginsScreen: React.FC = () => {
                 <div className="space-y-2.5">
                   <div className="text-[11px] g-ink-3">
                     管理已安装插件的 OAuth 认证提供商与多账号标签（如 <code className="font-mono">personal</code> /{' '}
-                    <code className="font-mono">work</code>，通过 <code className="font-mono">AGY_ACCOUNT=&lt;name&gt;</code>{' '}
-                    在沙箱 CLI 中切换）。
+                    <code className="font-mono">work</code>，用于在 DSH 插件 CLI 中区分不同账号）。
                   </div>
                   {pluginAccounts.length === 0 ? (
                     <div className="g-card r-sm p-6 text-center text-[12px] g-ink-3">
@@ -2277,14 +2565,14 @@ export const PluginsScreen: React.FC = () => {
                                   <button
                                     type="button"
                                     onClick={() => {
-                                      void copyToClipboard(`AGY_ACCOUNT=${acc.name}`);
-                                      showToast(`已复制 AGY_ACCOUNT=${acc.name}`);
+                                      void copyToClipboard(acc.name);
+                                      showToast(`已复制账号标识：${acc.name}`);
                                     }}
-                                    title="复制 AGY_ACCOUNT 前缀"
+                                    title="复制账号标识"
                                     className="g-ghost px-1.5 h-6 text-[10px] font-mono g-ink-2 flex items-center gap-1"
                                   >
                                     <IconCopy className="w-3 h-3" />
-                                    <span>AGY_ACCOUNT</span>
+                                    <span>复制账号</span>
                                   </button>
                                   <button
                                     type="button"
@@ -2462,15 +2750,17 @@ export const PluginsScreen: React.FC = () => {
                   <div className="p-4 text-center text-[12.5px] g-ink-3">未检测到外部 MCP 服务器配置</div>
                 ) : (
                   mcpServers.map((s) => {
+                    const mcpKey = `${selectedHostId}:${s.name}`;
                     const isEnabled = !s.disabled && !/disable|off|stopped/i.test(s.status);
-                    const isExpanded = expandedMcp === s.name;
+                    const isExpanded = expandedMcp === mcpKey;
                     const hasError = Boolean(s.errorMessage || /error|fail/i.test(s.status));
                     const serverEntrypoints = mcpEntrypoints.filter((ep) => ep.serverName === s.name);
                     const hasUiApp =
                       serverEntrypoints.length > 0 ||
                       Boolean(s.resources?.some((r) => r.uri.startsWith('ui://') || r.isApp)) ||
                       Boolean(s.toolDetails?.some((t) => t.hasUi || t.uiResourceUri));
-                    const serverResources = mcpResourcesByServer[s.name] || s.resources || [];
+                    const serverResources = mcpResourcesByServer[mcpKey] || s.resources || [];
+                    const mcpResourceError = mcpResourceErrors[mcpKey];
 
                     return (
                       <div key={`${s.scope || 'global'}-${s.name}`} className="px-3 py-2.5 space-y-2">
@@ -2520,7 +2810,7 @@ export const PluginsScreen: React.FC = () => {
                           </button>
 
                           <div className="flex items-center gap-1 shrink-0">
-                            {(s.authRequired || s.oauthUrl || s.type === 'http') && (
+                            {(s.authRequired || Boolean(s.oauthUrl)) && (
                               <button
                                 type="button"
                                 onClick={() => void handleStartMcpOAuth(s.name, s.oauthUrl)}
@@ -2529,15 +2819,15 @@ export const PluginsScreen: React.FC = () => {
                                 OAuth
                               </button>
                             )}
-                            <button
-                              type="button"
-                              onClick={() => handleOpenMcpApp(s)}
-                              className={`g-card h-6 px-2 r-xs text-[10px] font-mono shrink-0 ${
-                                hasUiApp ? 'g-cyan border-[var(--g-cyan-ring)]' : 'g-ink-2'
-                              }`}
-                            >
-                              {hasUiApp ? 'UI App' : 'App Slot'}
-                            </button>
+                            {hasUiApp && (
+                              <button
+                                type="button"
+                                onClick={() => handleOpenMcpApp(s)}
+                                className="g-card h-6 px-2 r-xs text-[10px] font-mono shrink-0 g-cyan border-[var(--g-cyan-ring)]"
+                              >
+                                UI App
+                              </button>
+                            )}
                             <button
                               type="button"
                               onClick={() => void handleReloadMcp(s.name)}
@@ -2586,6 +2876,18 @@ export const PluginsScreen: React.FC = () => {
                         {/* Expanded Tools / Schemas / Eager / Resources / Prompts Inspector */}
                         {isExpanded && (
                           <div className="pt-2 border-t g-rule space-y-2">
+                            {mcpResourceError && (
+                              <div className="p-2 r-xs text-[10.5px] font-mono text-rose-400 border border-[var(--g-red)] bg-[var(--g-red-soft)] flex items-center justify-between gap-2">
+                                <span className="break-words">MCP 资源加载失败：{mcpResourceError}</span>
+                                <button
+                                  type="button"
+                                  onClick={() => void loadMcpResources(s)}
+                                  className="g-card h-6 px-2 r-xs text-[10px] font-mono g-cyan shrink-0"
+                                >
+                                  重试
+                                </button>
+                              </div>
+                            )}
                             <div className="flex items-center gap-1.5 text-[10.5px] font-mono">
                               {(
                                 [
@@ -2879,13 +3181,13 @@ export const PluginsScreen: React.FC = () => {
                 </button>
               ) : (
                 <div className="flex items-center gap-1.5 shrink-0">
-                  {customKind === 'rules' && (
+                    {customKind === 'rules' && (
                     <button
                       type="button"
-                      onClick={() => openNewCustomization('GEMINI.md')}
+                      onClick={() => openNewCustomization('AGENTS.md')}
                       className="g-card h-7 px-2.5 r-xs text-[10.5px] font-mono g-cyan"
                     >
-                      + GEMINI.md
+                      + AGENTS.md
                     </button>
                   )}
                   <button
@@ -2899,6 +3201,22 @@ export const PluginsScreen: React.FC = () => {
                 </div>
               )}
             </div>
+
+            {customError && (
+              <div
+                className="g-card r-sm p-2.5 border flex items-center justify-between gap-2 text-[11px] font-mono text-rose-400"
+                style={{ borderColor: 'var(--g-red)', background: 'var(--g-red-soft)' }}
+              >
+                <span className="break-words">{customError}</span>
+                <button
+                  type="button"
+                  onClick={() => void loadCustomizations()}
+                  className="g-card h-6 px-2 r-xs text-[10px] font-mono g-cyan shrink-0"
+                >
+                  重试
+                </button>
+              </div>
+            )}
 
             {/* 20k Token Budget Meter for 5-Tier Rules (ECO-CUST-03) */}
             {customKind === 'rules' && (
@@ -2957,7 +3275,7 @@ export const PluginsScreen: React.FC = () => {
                   <div className="p-6 text-center text-xs g-ink-3">暂无 Skills 配置</div>
                 ) : (
                   skills.map((item) => {
-                    const isReadOnly = Boolean(item.isBuiltin || item.scope === 'plugin');
+                    const isReadOnly = isSkillReadOnly(item);
                     const isEnabled = item.enabled !== false;
                     return (
                       <div key={item.id} className="px-3 py-2.5 space-y-1.5">
@@ -3007,9 +3325,11 @@ export const PluginsScreen: React.FC = () => {
                             )}
                             <button
                               type="button"
+                              disabled={isReadOnly}
                               onClick={() => void handleToggleSkillEnabled(item)}
                               aria-label={`${isEnabled ? '停用' : '启用'} Skill ${item.name}`}
-                              className={`g-tog ${isEnabled ? 'on' : ''}`}
+                              title={isReadOnly ? '内置或插件提供的 Skill 为只读项' : undefined}
+                              className={`g-tog ${isEnabled ? 'on' : ''} disabled:opacity-40`}
                             >
                               <span className="g-tog-knob" />
                             </button>
@@ -3038,14 +3358,14 @@ export const PluginsScreen: React.FC = () => {
               </div>
             )}
 
-            {/* 2. RULES LIST (5-Tier Precedence + GEMINI.md + 24KB warning + rules.json toggle) */}
+            {/* 2. RULES LIST (5-Tier Precedence + AGENTS.md + 24KB warning + rules.json toggle) */}
             {customKind === 'rules' && (
               <div className="g-card r-sm divide-y divide-[var(--g-rule)] overflow-hidden">
                 {rules.length === 0 ? (
-                  <div className="p-6 text-center text-xs g-ink-3">暂无 Rules 或 GEMINI.md 规则</div>
+                  <div className="p-6 text-center text-xs g-ink-3">暂无 Rules 或 AGENTS.md 规则</div>
                 ) : (
                   rules.map((item) => {
-                    const isReadOnly = item.scope === 'plugin';
+                    const isReadOnly = isRuleReadOnly(item);
                     const isEnabled = item.enabled !== false;
                     const overCap = Boolean(
                       item.overCapWarning || (item.sizeBytes && item.sizeBytes > RULE_FILE_CAP_BYTES),
@@ -3110,9 +3430,11 @@ export const PluginsScreen: React.FC = () => {
                           )}
                           <button
                             type="button"
+                            disabled={isReadOnly}
                             onClick={() => void handleToggleRuleEnabled(item)}
                             aria-label={`${isEnabled ? '停用' : '启用'} Rule ${item.name}`}
-                            className={`g-tog ${isEnabled ? 'on' : ''}`}
+                            title={isReadOnly ? '插件或内置 Rule 为只读项' : undefined}
+                            className={`g-tog ${isEnabled ? 'on' : ''} disabled:opacity-40`}
                           >
                             <span className="g-tog-knob" />
                           </button>
@@ -3131,7 +3453,7 @@ export const PluginsScreen: React.FC = () => {
                   <div className="p-6 text-center text-xs g-ink-3">暂无自定义 Subagents (agents/*.md)</div>
                 ) : (
                   agents.map((ag) => {
-                    const isReadOnly = ag.scope === 'plugin' || ag.scope === 'builtin';
+                    const isReadOnly = isAgentReadOnly(ag);
                     const isEnabled = ag.enabled !== false;
                     return (
                       <div key={ag.id} className="px-3 py-2.5 flex items-center justify-between gap-2">
@@ -3195,8 +3517,11 @@ export const PluginsScreen: React.FC = () => {
                           )}
                           <button
                             type="button"
+                            disabled={isReadOnly}
                             onClick={() => void handleToggleAgentEnabled(ag)}
-                            className={`g-tog ${isEnabled ? 'on' : ''}`}
+                            aria-label={`${isEnabled ? '停用' : '启用'} Subagent ${ag.name}`}
+                            title={isReadOnly ? '插件或内置 Subagent 为只读项' : undefined}
+                            className={`g-tog ${isEnabled ? 'on' : ''} disabled:opacity-40`}
                           >
                             <span className="g-tog-knob" />
                           </button>
@@ -3269,8 +3594,10 @@ export const PluginsScreen: React.FC = () => {
                           )}
                           <button
                             type="button"
+                            disabled={h.scope === 'plugin'}
                             onClick={() => void handleToggleHook(h)}
-                            className={`g-tog ${h.enabled ? 'on' : ''}`}
+                            title={h.scope === 'plugin' ? '插件内置 Hook 请通过启用/停用对应插件管理' : undefined}
+                            className={`g-tog ${h.enabled ? 'on' : ''} disabled:opacity-40`}
                           >
                             <span className="g-tog-knob" />
                           </button>
@@ -3363,7 +3690,7 @@ export const PluginsScreen: React.FC = () => {
           <section className="space-y-3">
             <div className="flex items-center justify-between gap-2">
               <span className="text-[11px] font-mono g-ink-3 min-w-0">
-                官方定时任务 (双向同步 ~/.gemini/config/sidecars/*/sidecar.json)
+                DSH 定时任务 (宿主 schedule 与移动端任务统一管理)
               </span>
               <button
                 type="button"
@@ -3375,6 +3702,21 @@ export const PluginsScreen: React.FC = () => {
                 <span>新建任务</span>
               </button>
             </div>
+
+            {autoStatus && (
+              <div
+                className={`g-card r-sm p-2 text-[11px] font-mono border ${
+                  autoStatus.level === 'error' ? 'text-rose-400' : 'g-cyan'
+                }`}
+                style={
+                  autoStatus.level === 'error'
+                    ? { borderColor: 'var(--g-red)' }
+                    : { borderColor: 'var(--g-cyan-ring)' }
+                }
+              >
+                {autoStatus.message}
+              </div>
+            )}
 
             {autoFormOpen && (
               <form onSubmit={(e) => void handleSaveAutomation(e)} className="g-card r-sm p-3 space-y-2.5">
@@ -3603,8 +3945,8 @@ export const PluginsScreen: React.FC = () => {
                   >
                     取消
                   </button>
-                  <button type="submit" className="g-cta h-7 px-3 text-[11.5px]">
-                    {editingTrigger ? '保存修改' : '创建触发器'}
+                  <button type="submit" disabled={autoSaving} className="g-cta h-7 px-3 text-[11.5px] disabled:opacity-50">
+                    {autoSaving ? '保存中...' : editingTrigger ? '保存修改' : '创建触发器'}
                   </button>
                 </div>
               </form>
@@ -3666,16 +4008,17 @@ export const PluginsScreen: React.FC = () => {
                         </button>
                         <button
                           type="button"
-                          onClick={() => void runAutomation(t.id)}
+                          disabled={autoRunBusyId === t.id}
+                          onClick={() => void handleRunAutomationNow(t)}
                           title="立即运行"
-                          className="g-card h-7 px-2 r-xs text-[11px] font-mono g-cyan flex items-center gap-1 shrink-0"
+                          className="g-card h-7 px-2 r-xs text-[11px] font-mono g-cyan flex items-center gap-1 shrink-0 disabled:opacity-50"
                         >
                           <IconPlay className="w-2.5 h-2.5" />
-                          <span>立即跑</span>
+                          <span>{autoRunBusyId === t.id ? '运行中...' : '立即跑'}</span>
                         </button>
                         <button
                           type="button"
-                          onClick={() => void deleteAutomation(t.id)}
+                          onClick={() => void deleteAutomation(t.id, t.hostId)}
                           aria-label={`删除任务 ${t.name}`}
                           className="g-ghost w-7 h-7 flex items-center justify-center text-rose-400 shrink-0"
                         >
@@ -3684,7 +4027,7 @@ export const PluginsScreen: React.FC = () => {
                         <button
                           type="button"
                           aria-label={`${t.enabled ? '停用' : '启用'}任务 ${t.name}`}
-                          onClick={() => void updateAutomation(t.id, { enabled: !t.enabled })}
+                          onClick={() => void handleToggleAutomationEnabled(t)}
                           className={`g-tog ${t.enabled ? 'on' : ''}`}
                         >
                           <span className="g-tog-knob" />
@@ -3972,7 +4315,7 @@ export const PluginsScreen: React.FC = () => {
         </div>
       )}
 
-      {/* 4. Link Custom Marketplace Modal (agy plugin link, ECO-PLUG-01) */}
+      {/* 4. Link Custom Marketplace Modal (ECO-PLUG-01) */}
       {linkModalOpen && (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center p-4"
@@ -3987,7 +4330,7 @@ export const PluginsScreen: React.FC = () => {
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-1.5">
                 <IconLink className="g-cyan" />
-                <span className="text-[14px] font-semibold g-ink-1">链接自定义插件市集 (agy plugin link)</span>
+                <span className="text-[14px] font-semibold g-ink-1">链接插件市集</span>
               </div>
               <button
                 type="button"
@@ -4055,7 +4398,7 @@ export const PluginsScreen: React.FC = () => {
                 type="text"
                 value={customName}
                 onChange={(e) => setCustomName(e.target.value)}
-                placeholder={customKind === 'rules' ? '名称（如 GEMINI.md 或 clean-code）' : '名称'}
+                placeholder={customKind === 'rules' ? '名称（如 AGENTS.md 或 clean-code）' : '名称'}
                 disabled={customReadOnly}
                 required
                 className="col-span-2 h-8 px-2.5 rounded bg-[var(--g-glass-card)] border g-rule-2 text-[12.5px] font-mono g-ink-1"
@@ -4269,7 +4612,7 @@ export const PluginsScreen: React.FC = () => {
                 className="h-8 px-2 rounded bg-[var(--g-glass-card)] border g-rule-2 text-[12px] font-mono g-ink-1"
               >
                 <option value="workspace">workspace (.agents/hooks.json)</option>
-                <option value="global">global (~/.gemini/config/hooks.json)</option>
+                <option value="global">global (~/.dsh/config/hooks.json)</option>
               </select>
             </div>
             <div className="grid grid-cols-3 gap-1.5">

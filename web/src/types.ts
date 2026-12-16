@@ -69,7 +69,8 @@ export interface ApprovalDraftState {
 }
 
 export interface LocalUiPrefs {
-  theme: ThemeMode;
+  /** Unset by default so server `settings.theme` takes effect on a fresh device. */
+  theme?: ThemeMode;
   lightColorScheme?: 'archive' | 'dsh-light';
   darkColorScheme?: 'terminal' | 'dsh-dark';
   compactList: boolean;

@@ -1,15 +1,15 @@
 /* ENDLINK Service Worker — Offline Shell + iOS 16.4+ / Android Web Push + Interactive Approval Actions */
-const CACHE_NAME = 'endlink-shell-v3';
+const CACHE_NAME = 'endlink-shell-v4';
 const APP_SHELL = [
   './',
   './index.html',
-  './manifest.webmanifest',
-  './icons/icon-192.png',
-  './icons/icon-light-192.png',
-  './icons/icon-dark-192.png',
-  './icons/apple-touch-icon.png',
-  './icons/apple-touch-icon-light.png',
-  './icons/apple-touch-icon-dark.png',
+  './manifest.webmanifest?v=4',
+  './icons/icon-192.png?v=4',
+  './icons/icon-light-192.png?v=4',
+  './icons/icon-dark-192.png?v=4',
+  './icons/apple-touch-icon.png?v=4',
+  './icons/apple-touch-icon-light.png?v=4',
+  './icons/apple-touch-icon-dark.png?v=4',
 ];
 
 let swAuthConfig = { serverUrl: '', token: '' };
@@ -63,16 +63,18 @@ self.addEventListener('fetch', (event) => {
           }
           return res;
         })
-        .catch(() => caches.match('./index.html').then((r) => r || Response.error())),
+        .catch(() => caches.match('./index.html', { ignoreSearch: true }).then((r) => r || Response.error())),
     );
     return;
   }
 
   event.respondWith(
-    caches.match(req).then((cached) => {
+    caches.match(req, { ignoreSearch: true }).then((cached) => {
       const networkFetch = fetch(req)
         .then((res) => {
-          if (res.ok && res.type === 'basic') {
+          const contentType = (res.headers && res.headers.get('content-type')) || '';
+          // Never poison the shell asset cache with an HTML fallback response (SPA 200 HTML).
+          if (res.ok && res.type === 'basic' && !/text\/html/i.test(contentType)) {
             const copy = res.clone();
             caches.open(CACHE_NAME).then((c) => c.put(req, copy)).catch(() => {});
           }
@@ -116,8 +118,8 @@ self.addEventListener('push', (event) => {
 
   const options = {
     body: payload.body,
-    icon: './icons/icon-192.png',
-    badge: './icons/icon-192.png',
+    icon: './icons/icon-192.png?v=4',
+    badge: './icons/icon-192.png?v=4',
     tag:
       payload.tag ||
       (payload.approvalId
@@ -126,7 +128,7 @@ self.addEventListener('push', (event) => {
           ? `dsh-question-${payload.questionId}`
           : payload.sessionId
             ? `dsh-${payload.sessionId}`
-            : 'dsh-mobile'),
+            : 'endlink'),
     renotify: true,
     actions,
     data: {
@@ -138,7 +140,7 @@ self.addEventListener('push', (event) => {
     },
   };
 
-  event.waitUntil(self.registration.showNotification(payload.title || 'DSH Mobile', options));
+  event.waitUntil(self.registration.showNotification(payload.title || 'ENDLINK', options));
 });
 
 function buildDeepLinkUrl(data) {

@@ -1,4 +1,6 @@
 import crypto from 'node:crypto';
+import https from 'node:https';
+import tls from 'node:tls';
 
 export interface RpcError {
   code: string;
@@ -19,13 +21,27 @@ export interface DshRpcClientOptions {
   peerHostId?: string;
   extraHeaders?: Record<string, string>;
   timeoutMs?: number;
+  /** `base64(sha256(DER SubjectPublicKeyInfo))` of the relay certificate to pin on HTTPS. */
+  spkiPin?: string;
+}
+
+/** Value of `session/uploadFileBinary` and `fileUploads/upload` (harness 0.1.3+). */
+export interface UploadFileResult {
+  receiptId: string;
+  name?: string;
+  size?: number;
+  mimeType?: string;
+  attachmentId?: string;
+  file?: { attachmentId: string; name: string; bytes: number };
 }
 
 const UNBOUNDED_READ_PATHS = new Set([
   '/api/pluginManager/installBundle',
   '/api/pluginManager/waitForInstall',
-  '/api/commands/execute',
 ]);
+
+/** Generous bounded timeout for slash-command execution (commands can run long, but never forever). */
+const COMMANDS_EXECUTE_TIMEOUT_MS = 120_000;
 
 export function classifyRpcError(err: RpcError): RpcError {
   if (
@@ -44,9 +60,85 @@ export function classifyRpcError(err: RpcError): RpcError {
   return err;
 }
 
+/** Extract the structured error from a JSON RPC failure envelope (or JSON error body). */
+function parseJsonErrorBody(text: string): { code: string; message: string; details?: unknown } | null {
+  const trimmed = text.trim();
+  if (!trimmed.startsWith('{')) return null;
+  try {
+    const parsed = JSON.parse(trimmed) as Record<string, unknown>;
+    const root =
+      parsed.result && typeof parsed.result === 'object'
+        ? (parsed.result as Record<string, unknown>)
+        : parsed;
+    const errRaw = root.error ?? parsed.error;
+    if (errRaw && typeof errRaw === 'object') {
+      const e = errRaw as Record<string, unknown>;
+      return {
+        code: typeof e.code === 'string' && e.code ? e.code : 'internal',
+        message: typeof e.message === 'string' && e.message ? e.message : trimmed,
+        details: e.details,
+      };
+    }
+  } catch {
+    // not JSON
+  }
+  return null;
+}
+
+export function normalizeUploadFileValue(value: unknown): UploadFileResult | null {
+  if (!value || typeof value !== 'object') return null;
+  const v = value as Record<string, unknown>;
+  const receiptId = typeof v.receiptId === 'string' ? v.receiptId : '';
+  if (!receiptId) return null;
+  const rawFile = v.file && typeof v.file === 'object' ? (v.file as Record<string, unknown>) : undefined;
+  const attachmentId =
+    typeof rawFile?.attachmentId === 'string'
+      ? rawFile.attachmentId
+      : typeof v.attachmentId === 'string'
+        ? v.attachmentId
+        : undefined;
+  const name =
+    typeof rawFile?.name === 'string'
+      ? rawFile.name
+      : typeof v.name === 'string'
+        ? v.name
+        : undefined;
+  const bytes =
+    typeof rawFile?.bytes === 'number'
+      ? rawFile.bytes
+      : typeof v.bytes === 'number'
+        ? v.bytes
+        : typeof v.size === 'number'
+          ? v.size
+          : undefined;
+  const mimeType = typeof v.mimeType === 'string' ? v.mimeType : undefined;
+  const file =
+    attachmentId !== undefined
+      ? {
+          attachmentId,
+          name: typeof rawFile?.name === 'string' ? rawFile.name : name ?? '',
+          bytes: typeof rawFile?.bytes === 'number' ? rawFile.bytes : bytes ?? 0,
+        }
+      : undefined;
+  return {
+    receiptId,
+    ...(name !== undefined ? { name } : {}),
+    ...(bytes !== undefined ? { size: bytes } : {}),
+    ...(mimeType ? { mimeType } : {}),
+    ...(attachmentId !== undefined ? { attachmentId } : {}),
+    ...(file ? { file } : {}),
+  };
+}
+
 /**
  * Parse a `multipart/form-data` RPC response returned by DSH (e.g. `workspaceFiles/readBytes`
- * and `officeKit/render`). Extracts the JSON envelope part and raw binary attachment parts.
+ * and `officeKit/render`).
+ *
+ * Harness 0.1.7 sends a `metadata` part (bare JSON, no Content-Type) holding the ordinary
+ * response envelope with `null` where byte arrays sat, plus one `bytes-N` part per array and an
+ * `envelope.attachments` list (`[{path, codec, part}]`) saying which part fills which path.
+ * Returns the JSON envelope and a map of raw attachments keyed by both `path.join('.')` (the
+ * readable form callers use) and the part name.
  */
 export function parseMultipartRpcResponse(
   contentType: string,
@@ -59,8 +151,13 @@ export function parseMultipartRpcResponse(
   const boundary = boundaryMatch[1] || boundaryMatch[2];
   const delimiter = Buffer.from(`--${boundary}`);
   const headerSep = Buffer.from('\r\n\r\n');
-  const attachments = new Map<string, Buffer>();
-  let envelope: unknown = null;
+
+  interface RawPart {
+    name: string;
+    headers: string;
+    body: Buffer;
+  }
+  const parts: RawPart[] = [];
 
   let pos = body.indexOf(delimiter);
   while (pos >= 0) {
@@ -76,22 +173,102 @@ export function parseMultipartRpcResponse(
     if (sepIdx >= 0) {
       const rawHeaders = part.subarray(0, sepIdx).toString('utf8');
       let content = part.subarray(sepIdx + 4);
-      if (content.length >= 2 && content[content.length - 2] === 13 && content[content.length - 1] === 10) {
+      if (
+        content.length >= 2 &&
+        content[content.length - 2] === 13 &&
+        content[content.length - 1] === 10
+      ) {
         content = content.subarray(0, content.length - 2);
       }
-      const nameMatch = rawHeaders.match(/name="([^"]+)"/i);
-      const name = nameMatch?.[1] || '';
-      const isJson = /content-type:\s*application\/json/i.test(rawHeaders);
-      if (name === 'envelope' || name === 'response' || (envelope === null && isJson)) {
-        envelope = JSON.parse(content.toString('utf8'));
-      } else if (name) {
-        attachments.set(name, Buffer.from(content));
-      }
+      const nameMatch = rawHeaders.match(/(?:^|;)\s*name\s*=\s*(?:"([^"]*)"|([^;\s]+))/i);
+      const name = nameMatch?.[1] ?? nameMatch?.[2] ?? '';
+      parts.push({ name, headers: rawHeaders, body: Buffer.from(content) });
     }
     pos = nextBoundary;
   }
 
+  const byName = new Map<string, Buffer>();
+  for (const p of parts) {
+    if (p.name) byName.set(p.name, p.body);
+  }
+
+  // Locate the JSON envelope part: 0.1.7 `metadata`, legacy `envelope`/`response`, or the first
+  // part declaring `application/json`.
+  let envelopePart: RawPart | undefined;
+  if (byName.has('metadata')) {
+    envelopePart = parts.find((p) => p.name === 'metadata');
+  } else if (byName.has('envelope')) {
+    envelopePart = parts.find((p) => p.name === 'envelope');
+  } else if (byName.has('response')) {
+    envelopePart = parts.find((p) => p.name === 'response');
+  } else {
+    envelopePart = parts.find((p) => /content-type:\s*application\/json/i.test(p.headers));
+  }
+
+  const attachments = new Map<string, Buffer>();
+  for (const p of parts) {
+    if (p === envelopePart) continue;
+    if (p.name) attachments.set(p.name, p.body);
+  }
+
+  let envelope: unknown = null;
+  if (envelopePart) {
+    const parsed = JSON.parse(envelopePart.body.toString('utf8')) as unknown;
+    const maybeObj = parsed && typeof parsed === 'object' ? (parsed as Record<string, unknown>) : null;
+    const declared = maybeObj && Array.isArray(maybeObj.attachments) ? maybeObj.attachments : [];
+    for (const rawAttachment of declared) {
+      if (!rawAttachment || typeof rawAttachment !== 'object') continue;
+      const att = rawAttachment as Record<string, unknown>;
+      const partName = typeof att.part === 'string' ? att.part : '';
+      const partBuf = partName ? byName.get(partName) : undefined;
+      if (!partBuf) continue;
+      const pathSegments = Array.isArray(att.path)
+        ? att.path.map((s) => String(s))
+        : typeof att.path === 'string'
+          ? [att.path]
+          : [];
+      if (pathSegments.length > 0) {
+        attachments.set(pathSegments.join('.'), partBuf);
+        attachments.set(pathSegments.join('/'), partBuf);
+      }
+      if (partName) attachments.set(partName, partBuf);
+    }
+    if (maybeObj && 'attachments' in maybeObj) {
+      // The metadata's own list is protocol metadata, not part of the result value.
+      const { attachments: _drop, ...rest } = maybeObj;
+      envelope = rest;
+    } else {
+      envelope = parsed;
+    }
+  }
+
   return { envelope, attachments };
+}
+
+interface SimpleHttpResponse {
+  ok: boolean;
+  status: number;
+  headers: { get(name: string): string | null };
+  text(): Promise<string>;
+  arrayBuffer(): Promise<ArrayBuffer>;
+}
+
+interface SimpleRequestInit {
+  method: string;
+  headers: Record<string, string>;
+  body?: Buffer | string;
+  signal?: AbortSignal;
+}
+
+function normalizeSpkiPin(raw: string): string {
+  return raw.trim().replace(/^sha256\//i, '').replace(/=+$/, '');
+}
+
+/** Compute `base64(sha256(DER SubjectPublicKeyInfo))` for a DER leaf certificate. */
+export function computeCertificateSpkiPin(certDer: Buffer): string {
+  const cert = new crypto.X509Certificate(certDer);
+  const spki = cert.publicKey.export({ type: 'spki', format: 'der' });
+  return crypto.createHash('sha256').update(spki).digest('base64').replace(/=+$/, '');
 }
 
 export class DshRpcClient {
@@ -101,6 +278,7 @@ export class DshRpcClient {
   private readonly peerHostId?: string;
   private readonly extraHeaders?: Record<string, string>;
   private readonly timeoutMs: number;
+  private readonly spkiPin?: string;
 
   constructor(options: DshRpcClientOptions) {
     this.baseUrl = options.baseUrl.replace(/\/+$/, '');
@@ -109,6 +287,7 @@ export class DshRpcClient {
     this.peerHostId = options.peerHostId;
     this.extraHeaders = options.extraHeaders;
     this.timeoutMs = options.timeoutMs ?? 30_000;
+    this.spkiPin = options.spkiPin?.trim() || undefined;
   }
 
   getBaseUrl(): string {
@@ -136,6 +315,7 @@ export class DshRpcClient {
       peerHostId,
       extraHeaders: this.extraHeaders,
       timeoutMs: this.timeoutMs,
+      spkiPin: this.spkiPin,
     });
   }
 
@@ -148,6 +328,131 @@ export class DshRpcClient {
     if (this.authorization) headers.Authorization = this.authorization;
     if (this.peerHostId) headers['X-DSH-Target-Host'] = this.peerHostId;
     return headers;
+  }
+
+  /**
+   * Perform one HTTP request. Uses global `fetch` unless a certificate pin is configured on an
+   * `https://` URL, in which case Node's `https` with an SPKI-checked socket performs the request.
+   * A pin replaces CA validation (relays ship self-signed certificates), so the key itself is the
+   * trust decision.
+   */
+  private async performRequest(url: string, init: SimpleRequestInit): Promise<SimpleHttpResponse> {
+    if (!this.spkiPin || !/^https:\/\//i.test(url)) {
+      const res = await fetch(url, {
+        method: init.method,
+        redirect: 'manual',
+        headers: init.headers,
+        ...(init.body !== undefined
+          ? { body: init.body as unknown as RequestInit['body'] }
+          : {}),
+        signal: init.signal,
+      });
+      return {
+        ok: res.ok,
+        status: res.status,
+        headers: res.headers,
+        text: () => res.text(),
+        arrayBuffer: () => res.arrayBuffer(),
+      };
+    }
+    return this.pinnedHttpsRequest(url, init, this.spkiPin);
+  }
+
+  private pinnedHttpsRequest(
+    url: string,
+    init: SimpleRequestInit,
+    expectedPin: string,
+  ): Promise<SimpleHttpResponse> {
+    const target = new URL(url);
+    const normalizedExpected = normalizeSpkiPin(expectedPin);
+    const agent = new https.Agent({ keepAlive: false, rejectUnauthorized: false });
+    return new Promise<SimpleHttpResponse>((resolve, reject) => {
+      let settled = false;
+      const fail = (err: Error) => {
+        if (settled) return;
+        settled = true;
+        reject(err);
+      };
+      const headers: Record<string, string> = {
+        ...init.headers,
+        Host: target.host,
+      };
+      if (init.body !== undefined) {
+        headers['Content-Length'] = String(
+          typeof init.body === 'string' ? Buffer.byteLength(init.body) : init.body.length,
+        );
+      }
+      const req = https.request(
+        {
+          protocol: target.protocol,
+          hostname: target.hostname,
+          port: target.port || 443,
+          path: `${target.pathname}${target.search}`,
+          method: init.method,
+          headers,
+          agent,
+          servername: target.hostname,
+        },
+        (res) => {
+          const chunks: Buffer[] = [];
+          res.on('data', (c: Buffer) => chunks.push(c));
+          res.on('end', () => {
+            if (settled) return;
+            settled = true;
+            const bodyBuf = Buffer.concat(chunks);
+            const lowerHeaders = new Map<string, string>();
+            for (const [k, v] of Object.entries(res.headers)) {
+              if (Array.isArray(v)) lowerHeaders.set(k.toLowerCase(), v.join(', '));
+              else if (typeof v === 'string') lowerHeaders.set(k.toLowerCase(), v);
+            }
+            const status = res.statusCode ?? 0;
+            resolve({
+              ok: status >= 200 && status < 300,
+              status,
+              headers: { get: (name: string) => lowerHeaders.get(name.toLowerCase()) ?? null },
+              text: async () => bodyBuf.toString('utf8'),
+              arrayBuffer: async () =>
+                bodyBuf.buffer.slice(bodyBuf.byteOffset, bodyBuf.byteOffset + bodyBuf.byteLength) as ArrayBuffer,
+            });
+          });
+          res.on('error', fail);
+        },
+      );
+      req.on('error', fail);
+      req.on('socket', (socket) => {
+        const tlsSocket = socket as tls.TLSSocket;
+        const verify = () => {
+          try {
+            const cert = tlsSocket.getPeerCertificate?.(true);
+            const raw = cert && (cert as { raw?: Buffer }).raw;
+            if (!raw) throw new Error('relay presented no certificate');
+            const actual = computeCertificateSpkiPin(raw);
+            if (actual !== normalizedExpected) {
+              throw new Error(
+                `relay certificate SPKI pin mismatch (expected ${normalizedExpected}, got ${actual})`,
+              );
+            }
+          } catch (err) {
+            req.destroy(err instanceof Error ? err : new Error(String(err)));
+          }
+        };
+        if (tlsSocket.encrypted && typeof tlsSocket.getPeerCertificate === 'function') {
+          if ((tlsSocket as tls.TLSSocket & { authorized?: boolean }).authorized === false) {
+            // rejectUnauthorized is false so the pin check is authoritative; hook secureConnect.
+          }
+          tlsSocket.once('secureConnect', verify);
+        }
+      });
+      if (init.signal) {
+        if (init.signal.aborted) {
+          req.destroy(new Error('aborted'));
+          return;
+        }
+        init.signal.addEventListener('abort', () => req.destroy(new Error('aborted')), { once: true });
+      }
+      if (init.body !== undefined) req.write(init.body);
+      req.end();
+    });
   }
 
   async callUnaryWithAttachments<T>(
@@ -166,13 +471,14 @@ export class DshRpcClient {
     });
 
     const unbounded = UNBOUNDED_READ_PATHS.has(apiPath);
+    const timeoutMs =
+      apiPath === '/api/commands/execute' ? COMMANDS_EXECUTE_TIMEOUT_MS : this.timeoutMs;
     const controller = new AbortController();
-    const timer = unbounded ? null : setTimeout(() => controller.abort(), this.timeoutMs);
+    const timer = unbounded ? null : setTimeout(() => controller.abort(), timeoutMs);
 
     try {
-      const res = await fetch(url, {
+      const res = await this.performRequest(url, {
         method: 'POST',
-        redirect: 'manual',
         headers: this.buildAuthHeaders({
           'Content-Type': 'application/json; charset=utf-8',
         }),
@@ -186,11 +492,13 @@ export class DshRpcClient {
 
       if (!res.ok) {
         const errText = await res.text().catch(() => '');
+        const structured = parseJsonErrorBody(errText);
         return {
           ok: false,
           error: classifyRpcError({
-            code: 'internal',
-            message: errText.trim() || `HTTP ${res.status}`,
+            code: structured?.code ?? 'internal',
+            message: structured?.message ?? (errText.trim() || `HTTP ${res.status}`),
+            ...(structured?.details !== undefined ? { details: structured.details } : {}),
             status: res.status,
             retryAfterSeconds: Number.isFinite(retryAfterSeconds) ? retryAfterSeconds : undefined,
           }),
@@ -207,7 +515,14 @@ export class DshRpcClient {
         attachments = parsed.attachments;
       } else {
         const text = await res.text();
-        envelope = JSON.parse(text) as Record<string, unknown>;
+        try {
+          envelope = JSON.parse(text) as Record<string, unknown>;
+        } catch {
+          return {
+            ok: false,
+            error: { code: 'not-a-harness', message: 'Response is not a valid DSH RPC envelope' },
+          };
+        }
       }
 
       if (!envelope || typeof envelope !== 'object') {
@@ -270,53 +585,75 @@ export class DshRpcClient {
     sessionId: string,
     name: string | undefined,
     data: Buffer,
-  ): Promise<RpcResult<{ receiptId: string; name?: string; size?: number; mimeType?: string }>> {
+  ): Promise<RpcResult<UploadFileResult>> {
     const qs = new URLSearchParams({ sessionId });
     if (name) qs.set('name', name);
     const url = `${this.baseUrl}/api/session/uploadFileBinary?${qs.toString()}`;
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), Math.max(this.timeoutMs, 60_000));
     try {
-      const res = await fetch(url, {
+      const res = await this.performRequest(url, {
         method: 'POST',
-        redirect: 'manual',
         headers: this.buildAuthHeaders({
           'Content-Type': 'application/octet-stream',
           'Content-Length': String(data.length),
         }),
-        body: new Uint8Array(data),
+        body: data,
+        signal: controller.signal,
       });
       if (res.status === 404) {
-        return this.call('fileUploads/upload', {
+        const fallback = await this.call<unknown>('fileUploads/upload', {
           agentId: sessionId,
           request: {
             name: name || 'attachment',
-            dataBase64: data.toString('base64'),
+            data: data.toString('base64'),
           },
         });
+        if (!fallback.ok) return fallback;
+        const normalized = normalizeUploadFileValue(fallback.value);
+        if (normalized) return { ok: true, value: normalized };
+        return {
+          ok: false,
+          error: { code: 'not-a-harness', message: 'Upload response did not include a receipt' },
+        };
       }
       const text = await res.text();
       if (!res.ok) {
+        const structured = parseJsonErrorBody(text);
         return {
           ok: false,
           error: classifyRpcError({
-            code: 'internal',
-            message: text || `HTTP ${res.status}`,
+            code: structured?.code ?? 'internal',
+            message: structured?.message ?? (text || `HTTP ${res.status}`),
+            ...(structured?.details !== undefined ? { details: structured.details } : {}),
             status: res.status,
           }),
         };
       }
-      const parsed = JSON.parse(text) as Record<string, unknown>;
-      if (parsed.ok === true && parsed.value && typeof parsed.value === 'object') {
+      let parsed: Record<string, unknown>;
+      try {
+        parsed = JSON.parse(text) as Record<string, unknown>;
+      } catch {
         return {
-          ok: true,
-          value: parsed.value as { receiptId: string; name?: string; size?: number; mimeType?: string },
+          ok: false,
+          error: { code: 'not-a-harness', message: 'Upload response was not valid JSON' },
         };
       }
-      const errObj = (parsed.error ?? {}) as Record<string, unknown>;
+      const bodyRoot =
+        parsed.result && typeof parsed.result === 'object'
+          ? (parsed.result as Record<string, unknown>)
+          : parsed;
+      if (bodyRoot.ok === true) {
+        const normalized = normalizeUploadFileValue(bodyRoot.value);
+        if (normalized) return { ok: true, value: normalized };
+      }
+      const errObj = (bodyRoot.error ?? {}) as Record<string, unknown>;
       return {
         ok: false,
         error: classifyRpcError({
           code: typeof errObj.code === 'string' ? errObj.code : 'internal',
           message: typeof errObj.message === 'string' ? errObj.message : 'Upload failed',
+          details: errObj.details,
         }),
       };
     } catch (err) {
@@ -324,6 +661,8 @@ export class DshRpcClient {
         ok: false,
         error: { code: 'transport', message: err instanceof Error ? err.message : String(err) },
       };
+    } finally {
+      clearTimeout(timer);
     }
   }
 
@@ -333,11 +672,13 @@ export class DshRpcClient {
   > {
     const normalized = pathWithQuery.startsWith('/') ? pathWithQuery : `/${pathWithQuery}`;
     const url = `${this.baseUrl}${normalized}`;
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), Math.max(this.timeoutMs, 10 * 60_000));
     try {
-      const res = await fetch(url, {
+      const res = await this.performRequest(url, {
         method: 'GET',
-        redirect: 'manual',
         headers: this.buildAuthHeaders(),
+        signal: controller.signal,
       });
       if (!res.ok) {
         const msg = await res.text().catch(() => `HTTP ${res.status}`);
@@ -359,6 +700,8 @@ export class DshRpcClient {
         ok: false,
         error: { code: 'transport', message: err instanceof Error ? err.message : String(err) },
       };
+    } finally {
+      clearTimeout(timer);
     }
   }
 }

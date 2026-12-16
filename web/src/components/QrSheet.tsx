@@ -10,7 +10,7 @@ import { IconCheck, IconClose, IconCopy, IconQr } from './Icons';
 type QrTab = 'scan' | 'manual' | 'show';
 
 export const QrSheet: React.FC<{ forceModal?: boolean }> = ({ forceModal = false }) => {
-  const { conn, hosts, pairInfo, saveConnection, pairDshHost, setOverlay, refreshPairInfo, showToast } = useAppStore();
+  const { conn, pairInfo, saveConnection, pairDshHost, setOverlay, refreshPairInfo, showToast } = useAppStore();
   const nativeApp = isNativePlatform();
   const isDshPeerUri = (raw: string) => /^dsh-peer:\/\//i.test(raw.trim());
 
@@ -20,6 +20,7 @@ export const QrSheet: React.FC<{ forceModal?: boolean }> = ({ forceModal = false
   const [tab, setTab] = useState<QrTab>(forceModal && (nativeApp || !canUseCamera) ? 'manual' : 'scan');
   const [serverUrl, setServerUrl] = useState(conn.serverUrl || '');
   const [token, setToken] = useState(conn.token || '');
+  const [showToken, setShowToken] = useState(false);
   const [pasteText, setPasteText] = useState('');
   const [pendingPeerUri, setPendingPeerUri] = useState<string>(() => {
     try {
@@ -106,9 +107,30 @@ export const QrSheet: React.FC<{ forceModal?: boolean }> = ({ forceModal = false
         }
         streamRef.current = stream;
         const video = videoRef.current;
-        if (!video) return;
+        if (!video) {
+          for (const t of stream.getTracks()) t.stop();
+          streamRef.current = null;
+          if (!cancelled) {
+            setCameraState('error');
+            setCameraError('无法初始化摄像头预览，请改用「手动输入」');
+          }
+          return;
+        }
         video.srcObject = stream;
-        await video.play();
+        try {
+          await video.play();
+        } catch (playErr) {
+          stopCamera();
+          if (!cancelled) {
+            setCameraState('error');
+            setCameraError(
+              playErr instanceof Error
+                ? `摄像头预览启动失败：${playErr.message}`
+                : '摄像头预览启动失败，请改用「手动输入」',
+            );
+          }
+          return;
+        }
         setCameraState('active');
 
         const tick = (now: number) => {
@@ -146,6 +168,7 @@ export const QrSheet: React.FC<{ forceModal?: boolean }> = ({ forceModal = false
         };
         rafRef.current = requestAnimationFrame(tick);
       } catch (err) {
+        stopCamera();
         if (!cancelled) {
           setCameraState('error');
           setCameraError(
@@ -179,6 +202,7 @@ export const QrSheet: React.FC<{ forceModal?: boolean }> = ({ forceModal = false
     setConnecting(true);
     setConnectError('');
     try {
+      stashPendingPeer(clean);
       if (!forceModal && conn.token) {
         const res = await pairDshHost({ input: clean });
         if (res?.ok) {
@@ -196,10 +220,10 @@ export const QrSheet: React.FC<{ forceModal?: boolean }> = ({ forceModal = false
       try {
         const res = await api.pairPeerWithAutoAuth({ input: clean });
         if (res?.token) {
-          stashPendingPeer('');
-          setPasteText('');
           const connected = await saveConnection({ serverUrl: conn.serverUrl || '', token: res.token }, true);
           if (connected) {
+            stashPendingPeer('');
+            setPasteText('');
             showToast(
               res.ok ? `已直连 ${res.host.name}，正在同步会话` : `已保存宿主 ${res.host.name}，正在连接`,
               res.ok ? 'info' : 'warning',
@@ -241,12 +265,22 @@ export const QrSheet: React.FC<{ forceModal?: boolean }> = ({ forceModal = false
       if (ok) {
         if (pendingPeerUri) {
           const uri = pendingPeerUri;
-          stashPendingPeer('');
-          await pairDshHost({ input: uri });
+          const res = await pairDshHost({ input: uri });
+          if (res?.ok) {
+            stashPendingPeer('');
+            setPasteText('');
+            setOverlay(null);
+          } else {
+            stashPendingPeer(uri);
+            setConnectError(
+              res?.state?.lastError || 'DSH 宿主配对失败，请确认配对码未过期后重试',
+            );
+            setTab('manual');
+          }
         } else {
           showToast('扫码配对成功，正在同步会话');
+          setOverlay(null);
         }
-        setOverlay(null);
       } else {
         setConnectError('连接验证失败，请确认服务端在线且 Token 正确');
         setTab('manual');
@@ -259,32 +293,49 @@ export const QrSheet: React.FC<{ forceModal?: boolean }> = ({ forceModal = false
 
   const handleManualConnect = async (e: React.FormEvent) => {
     e.preventDefault();
+    const pastedPeerUri = isDshPeerUri(pasteText) ? pasteText.trim() : '';
     if (isDshPeerUri(pasteText)) {
-      await handleScannedPeer(pasteText);
-      return;
+      stashPendingPeer(pastedPeerUri);
+      // If the manual form has no ENDLINK credential yet, try the one-step peer auto-auth flow
+      if (!token.trim() && !conn.token) {
+        await handleScannedPeer(pasteText);
+        return;
+      }
     }
     setConnecting(true);
     setConnectError('');
     try {
       let nextUrl = serverUrl.trim();
       let nextToken = token.trim();
-      if (pasteText.trim()) {
+      if (pasteText.trim() && !pastedPeerUri) {
         const parsed = parsePairingPayload(pasteText);
         if (parsed) {
           if (parsed.url) nextUrl = parsed.url;
           if (parsed.token) nextToken = parsed.token;
         }
       }
+      if (!nextToken) nextToken = conn.token;
+      if (!nextUrl) nextUrl = conn.serverUrl;
       const ok = await saveConnection({ serverUrl: nextUrl, token: nextToken }, true);
       if (ok) {
-        if (pendingPeerUri) {
-          const uri = pendingPeerUri;
-          stashPendingPeer('');
-          await pairDshHost({ input: uri });
+        const peerUri = pastedPeerUri || pendingPeerUri;
+        if (peerUri) {
+          const res = await pairDshHost({ input: peerUri });
+          if (res?.ok) {
+            stashPendingPeer('');
+            setPasteText('');
+            setOverlay(null);
+          } else {
+            stashPendingPeer(peerUri);
+            setConnectError(
+              res?.state?.lastError || 'DSH 宿主配对失败，请确认配对码未过期后重试',
+            );
+            setTab('manual');
+          }
         } else {
           showToast('服务端连接成功，正在同步会话');
+          setOverlay(null);
         }
-        setOverlay(null);
       } else {
         setConnectError('无法验证连接，请检查服务端地址与 Token 是否正确');
       }
@@ -293,8 +344,8 @@ export const QrSheet: React.FC<{ forceModal?: boolean }> = ({ forceModal = false
     }
   };
 
-  // Build pairing URL for "show" tab
-  const pairingUrl = useMemo(() => {
+  // Build pairing URL for "show" tab (displayed base matches encoded QR target)
+  const pairingInfo = useMemo(() => {
     const base =
       pairInfo?.tailscaleHttpsUrl ||
       pairInfo?.tailscaleUrls?.[0] ||
@@ -302,10 +353,11 @@ export const QrSheet: React.FC<{ forceModal?: boolean }> = ({ forceModal = false
       conn.serverUrl ||
       window.location.origin;
     const tok = pairInfo?.token || conn.token;
-    if (!tok) return '';
+    if (!tok) return { url: '', base };
     const payload = encodeBase64Url(JSON.stringify({ url: base, token: tok }));
-    return `${base.replace(/\/+$/, '')}/#pair=${payload}`;
+    return { url: `${base.replace(/\/+$/, '')}/#pair=${payload}`, base };
   }, [pairInfo, conn.serverUrl, conn.token]);
+  const pairingUrl = pairingInfo.url;
 
   useEffect(() => {
     if (tab !== 'show' || !pairingUrl || !qrCanvasRef.current) return;
@@ -497,7 +549,7 @@ export const QrSheet: React.FC<{ forceModal?: boolean }> = ({ forceModal = false
                 <input
                   value={serverUrl}
                   onChange={(e) => setServerUrl(e.target.value)}
-                  placeholder="https://raphael-precision-7920-tower.tail942687.ts.net:8443"
+                  placeholder="https://<host>.ts.net:8443"
                   required={nativeApp && !pasteText.trim()}
                   className="w-full px-2.5 py-2 r-sm g-card text-[12px] font-mono g-ink-1 outline-none focus:border-[var(--g-cyan-ring)]"
                 />
@@ -505,13 +557,37 @@ export const QrSheet: React.FC<{ forceModal?: boolean }> = ({ forceModal = false
 
               <div>
                 <label className="block text-[11px] font-mono g-ink-3 mb-1">Bearer Token</label>
-                <input
-                  value={token}
-                  onChange={(e) => setToken(e.target.value)}
-                  placeholder="粘贴 ~/.dsh-mobile/auth.json 中的 token"
-                  required
-                  className="w-full px-2.5 py-2 r-sm g-card text-[12px] font-mono g-ink-1 outline-none focus:border-[var(--g-cyan-ring)]"
-                />
+                <div className="relative">
+                  <input
+                    type={showToken ? 'text' : 'password'}
+                    value={token}
+                    onChange={(e) => setToken(e.target.value)}
+                    placeholder="粘贴 ~/.dsh-mobile/auth.json 中的 token"
+                    autoComplete="off"
+                    required={!isDshPeerUri(pasteText)}
+                    className="w-full pl-2.5 pr-10 py-2 r-sm g-card text-[12px] font-mono g-ink-1 outline-none focus:border-[var(--g-cyan-ring)]"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowToken((v) => !v)}
+                    aria-label={showToken ? '隐藏 Bearer Token' : '显示 Bearer Token'}
+                    title={showToken ? '隐藏 Token' : '显示 Token'}
+                    className="absolute right-1.5 top-1/2 -translate-y-1/2 w-7 h-7 flex items-center justify-center g-ink-3 hover:g-cyan"
+                  >
+                    {showToken ? (
+                      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" className="w-4 h-4" aria-hidden="true">
+                        <path d="M3 3l18 18" strokeLinecap="round" />
+                        <path d="M10.6 6.3A10.7 10.7 0 0 1 12 6.2c5 0 8.5 4.1 9.5 5.8-.4.7-1.2 1.8-2.4 2.8M6.3 7.8C4.5 9 3.3 10.6 2.5 12c1 1.7 4.5 5.8 9.5 5.8 1.2 0 2.3-.2 3.3-.6" strokeLinecap="round" />
+                        <path d="M9.9 9.9a3 3 0 0 0 4.2 4.2" strokeLinecap="round" />
+                      </svg>
+                    ) : (
+                      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" className="w-4 h-4" aria-hidden="true">
+                        <path d="M2.5 12c1-1.7 4.5-5.8 9.5-5.8s8.5 4.1 9.5 5.8c-1 1.7-4.5 5.8-9.5 5.8S3.5 13.7 2.5 12Z" strokeLinecap="round" strokeLinejoin="round" />
+                        <circle cx="12" cy="12" r="3" />
+                      </svg>
+                    )}
+                  </button>
+                </div>
               </div>
 
               {connectError && (
@@ -540,7 +616,7 @@ export const QrSheet: React.FC<{ forceModal?: boolean }> = ({ forceModal = false
                   <div className="text-center space-y-1 w-full">
                     <div className="text-[11.5px] g-ink-2">用另一台手机相机扫描即可自动配对登录</div>
                     <div className="text-[10.5px] font-mono g-ink-3 truncate px-2">
-                      {pairInfo?.tailscaleHttpsUrl || pairInfo?.lanUrls?.[0] || window.location.origin}
+                      {pairingInfo.base}
                     </div>
                   </div>
                   <button

@@ -8,8 +8,10 @@ import { promisify } from 'node:util';
 import { WebSocketServer, type WebSocket } from 'ws';
 import type {
   AskQuestionAnswer,
+  AskQuestionPayload,
   BootstrapPayload,
   BroadcastWsEvent,
+  ChatMessage,
   CreateSessionRequest,
   DiagnosticsInfo,
   FeedItem,
@@ -21,6 +23,7 @@ import type {
   PushSubscriptionInput,
   SendPromptRequest,
   SwarmState,
+  TurnErrorNotice,
   UnifiedSession,
   UpdateSessionRequest,
   WsEnvelope,
@@ -55,6 +58,65 @@ const BOOTSTRAP_MESSAGE_CAP = 40;
 const AUTH_RATE_LIMIT_MAX_FAILURES = 20;
 const AUTH_RATE_LIMIT_WINDOW_MS = 60_000;
 const MAX_EVENT_LOG = 300;
+const AUTH_TICKET_COOKIE_NAMES = new Set([
+  'dsh_mobile_ticket',
+  'endlink_ticket',
+  'agy_mobile_ticket',
+  'agy_ticket',
+]);
+const STATIC_ASSET_EXTENSIONS = new Set([
+  '.js',
+  '.css',
+  '.png',
+  '.jpg',
+  '.jpeg',
+  '.webp',
+  '.svg',
+  '.ico',
+  '.woff',
+  '.woff2',
+  '.ttf',
+  '.map',
+  '.json',
+  '.webmanifest',
+]);
+const HOST_KINDS: ReadonlyArray<HostConfig['kind']> = [
+  'local',
+  'ssh',
+  'dsh-direct',
+  'dsh-relay',
+  'dsh-peer',
+  'ssh-tunnel',
+];
+
+function pickHostKind(value: unknown): HostConfig['kind'] | undefined {
+  return typeof value === 'string' && (HOST_KINDS as readonly string[]).includes(value)
+    ? (value as HostConfig['kind'])
+    : undefined;
+}
+
+function pickHostPlatform(value: unknown): HostConfig['platform'] | undefined {
+  return value === 'darwin' || value === 'linux' ? value : undefined;
+}
+
+function pickTrimmedString(value: unknown): string | undefined {
+  return typeof value === 'string' && value.trim() ? value.trim() : undefined;
+}
+
+function pickSshPort(value: unknown): number | undefined {
+  if (typeof value === 'number' && Number.isFinite(value) && value > 0) {
+    return Math.floor(value);
+  }
+  if (typeof value === 'string' && value.trim()) {
+    const parsed = Number.parseInt(value, 10);
+    if (Number.isFinite(parsed) && parsed > 0) return parsed;
+  }
+  return undefined;
+}
+
+function isStaticAssetRequest(pathname: string): boolean {
+  return STATIC_ASSET_EXTENSIONS.has(path.extname(pathname).toLowerCase());
+}
 
 const STATIC_MIME: Record<string, string> = {
   '.html': 'text/html; charset=utf-8',
@@ -79,6 +141,30 @@ const SECURITY_HEADERS: Record<string, string> = {
   'Referrer-Policy': 'no-referrer',
   'X-Content-Type-Options': 'nosniff',
 };
+
+const EXTRA_MIME: Record<string, string> = {
+  '.md': 'text/markdown; charset=utf-8',
+  '.pdf': 'application/pdf',
+  '.gif': 'image/gif',
+  '.mp4': 'video/mp4',
+  '.webm': 'video/webm',
+  '.mov': 'video/quicktime',
+  '.mp3': 'audio/mpeg',
+  '.wav': 'audio/wav',
+};
+
+function mimeFromPath(filePath: string): string {
+  const ext = path.extname(filePath).toLowerCase();
+  return STATIC_MIME[ext] ?? EXTRA_MIME[ext] ?? 'application/octet-stream';
+}
+
+function sessionFromResult(result: unknown): UnifiedSession | undefined {
+  if (!result || typeof result !== 'object') return undefined;
+  const r = result as Record<string, unknown>;
+  if (r.session && typeof r.session === 'object') return r.session as UnifiedSession;
+  if (Array.isArray(r.messages)) return result as UnifiedSession;
+  return undefined;
+}
 
 function isTailscaleIp(ip: string): boolean {
   const parts = ip.split('.').map((n) => Number.parseInt(n, 10));
@@ -155,6 +241,7 @@ export class MobileHttpServer {
   private readonly eventLog: WsEnvelope[] = [];
   private readonly recentErrors: Array<{ ts: string; source: string; message: string }> = [];
   private readonly authFailures = new Map<string, { count: number; resetAt: number }>();
+  private readonly lastErrorPushAt = new Map<string, number>();
 
   // Delta coalescing buffer
   private readonly pendingDeltas = new Map<
@@ -197,7 +284,11 @@ export class MobileHttpServer {
   }
 
   private bindGatewayHooks(): void {
-    this.gateway.setHooks({
+    type GatewayHooks = Parameters<DshGatewayManager['setHooks']>[0] & {
+      onAskQuestion?: (sessionId: string, question: AskQuestionPayload) => void;
+      onError?: (sessionId: string, notice: TurnErrorNotice) => void;
+    };
+    const hooks: GatewayHooks = {
       onHostState: (hostState) => {
         this.broadcastEvent({ type: 'host_state', hostState });
       },
@@ -215,13 +306,28 @@ export class MobileHttpServer {
         const settings = this.store.getSettings();
         if (settings.pushEnabled && settings.pushOnApproval) {
           void this.pushService.sendToAll({
-            title: `需要审批 · ${approval.hostName}`,
+            title: `ENDLINK · 需要审批 · ${approval.hostName}`,
             body: approval.command || approval.title,
             sessionId: approval.sessionId,
             approvalId: approval.id,
             kind: 'approval',
           });
         }
+      },
+      onAskQuestion: (sessionId: string, question: AskQuestionPayload) => {
+        const settings = this.store.getSettings();
+        if (!(settings.pushEnabled && settings.pushOnQuestion)) return;
+        const session = this.gateway.getSession(sessionId);
+        void this.pushService.sendToAll({
+          title: `ENDLINK · 需要回答 · ${session?.title || '会话'}`,
+          body: String(question?.prompt || question?.question || 'DSH 需要一个回答').slice(0, 180),
+          sessionId,
+          questionId: question?.id,
+          kind: 'question',
+        });
+      },
+      onError: (sessionId: string, notice: TurnErrorNotice) => {
+        this.notifyTurnError(sessionId, notice);
       },
       onApprovalResolved: (approvalId, sessionId, state) => {
         this.broadcastEvent({ type: 'approval_resolved', approvalId, sessionId, state });
@@ -251,16 +357,43 @@ export class MobileHttpServer {
         this.broadcastEvent({ type: 'side_question_upsert', sessionId, thread });
       },
       onTurnCompleted: (session) => {
+        if (session.errorNotice) {
+          this.notifyTurnError(session.id, session.errorNotice);
+        }
         const settings = this.store.getSettings();
         if (settings.pushEnabled && settings.pushOnComplete) {
           void this.pushService.sendToAll({
-            title: `任务完成 · ${session.title}`,
+            title: `ENDLINK · 任务完成 · ${session.title}`,
             body: `${session.hostName} · ${session.workspace}`,
             sessionId: session.id,
             kind: 'complete',
           });
         }
       },
+    };
+    this.gateway.setHooks(hooks as Parameters<DshGatewayManager['setHooks']>[0]);
+  }
+
+  private notifyTurnError(sessionId: string, notice?: TurnErrorNotice | null): void {
+    if (!notice) return;
+    const settings = this.store.getSettings();
+    if (!(settings.pushEnabled && settings.pushOnError)) return;
+    const key = `${sessionId}:${notice.createdAt || ''}:${notice.message || notice.title || ''}`;
+    const now = Date.now();
+    const prev = this.lastErrorPushAt.get(key);
+    if (prev !== undefined && now - prev < 5000) return;
+    this.lastErrorPushAt.set(key, now);
+    if (this.lastErrorPushAt.size > 200) {
+      for (const [k, ts] of this.lastErrorPushAt) {
+        if (now - ts > 60_000) this.lastErrorPushAt.delete(k);
+      }
+    }
+    const session = this.gateway.getSession(sessionId);
+    void this.pushService.sendToAll({
+      title: `ENDLINK · 任务出错 · ${session?.title || sessionId}`,
+      body: String(notice.message || notice.title || 'DSH 回合执行失败').slice(0, 240),
+      sessionId,
+      kind: 'error',
     });
   }
 
@@ -397,8 +530,13 @@ export class MobileHttpServer {
     let cookieTicket: string | undefined;
     for (const part of cookieHeader.split(';')) {
       const [k, ...rest] = part.trim().split('=');
-      if (k === 'dsh_mobile_ticket' || k === 'agy_mobile_ticket') {
-        cookieTicket = decodeURIComponent(rest.join('='));
+      if (k && AUTH_TICKET_COOKIE_NAMES.has(k)) {
+        const raw = rest.join('=');
+        try {
+          cookieTicket = decodeURIComponent(raw);
+        } catch {
+          cookieTicket = raw;
+        }
       }
     }
     return {
@@ -636,6 +774,7 @@ export class MobileHttpServer {
       wss: this.wss,
       homeDir: this.homeDir,
       webDistDir: this.webDistDir,
+      selfServerPort: this.bindPort,
       isAuthorized: (req, url) => this.isAuthorized(req, url),
       readBodyJson: (req, maxBytes) => this.readBodyJson(req, maxBytes),
       sendJson: (res, status, body, req) => this.sendJson(res, status, body, req),
@@ -817,6 +956,61 @@ export class MobileHttpServer {
       return;
     }
 
+    // Meme catalog & static assets: public read-only routes served before the SPA fallback.
+    // Auth is tolerated (Bearer / query token / query ticket / cookies) but not required so
+    // <img src="/dsh-memes/..."> tags work without custom headers.
+    if (pathname === '/dsh-memes-api' && method === 'GET') {
+      try {
+        const rawPackId = url.searchParams.get('packId');
+        const catalog = await (this.mediaProxy as unknown as {
+          getMemeCatalog?: (opts?: { q?: string; tag?: string; packId?: string }) => unknown | Promise<unknown>;
+        }).getMemeCatalog?.({
+          q: url.searchParams.get('q') || undefined,
+          tag: url.searchParams.get('tag') || undefined,
+          packId: rawPackId && rawPackId !== 'all' ? rawPackId : undefined,
+        });
+        if (catalog === undefined) {
+          this.sendJson(res, 200, { ok: true, total: 0, tags: [], packs: [], memes: [], recentCaptionUrls: {} }, req);
+          return;
+        }
+        const normalized =
+          Array.isArray(catalog)
+            ? { ok: true, total: catalog.length, tags: [], packs: [], memes: catalog, recentCaptionUrls: {} }
+            : catalog;
+        this.sendJson(res, 200, normalized, req);
+      } catch (err) {
+        this.sendJson(res, 500, { ok: false, error: err instanceof Error ? err.message : String(err) }, req);
+      }
+      return;
+    }
+    if (pathname.startsWith('/dsh-memes/') && (method === 'GET' || method === 'HEAD')) {
+      const relPath = pathname.slice('/dsh-memes/'.length);
+      try {
+        const proxy = this.mediaProxy as unknown as {
+          serveMemeAsset?: (
+            relPath: string,
+            res: http.ServerResponse,
+            req?: http.IncomingMessage,
+            opts?: { corsHeaders?: Record<string, string> },
+          ) => Promise<void> | void;
+        };
+        if (typeof proxy.serveMemeAsset !== 'function') {
+          res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
+          res.end('Meme asset serving is unavailable');
+          return;
+        }
+        await proxy.serveMemeAsset(relPath, res, req, { corsHeaders: this.getCorsHeaders(req) });
+      } catch (err) {
+        if (!res.headersSent) {
+          res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
+          res.end(err instanceof Error ? err.message : 'Meme asset not found');
+        } else {
+          res.end();
+        }
+      }
+      return;
+    }
+
     // Serve static frontend files for non-/api/ paths
     if (!pathname.startsWith('/api/')) {
       this.serveStaticFile(pathname, res);
@@ -935,8 +1129,8 @@ export class MobileHttpServer {
       }
       if (pathname === '/api/push/test' && method === 'POST') {
         const resPush = await this.pushService.sendToAll({
-          title: 'DSH Mobile 测试通知',
-          body: '推送通道连接正常',
+          title: 'ENDLINK 测试通知',
+          body: 'ENDLINK 推送通道连接正常',
           kind: 'complete',
         });
         this.sendJson(res, 200, { ok: true, ...resPush }, req);
@@ -955,6 +1149,8 @@ export class MobileHttpServer {
         await this.mediaProxy.streamMedia(host, filePath, this.getActiveWorkspacesForHost(host.id), req, res, {
           localHomeDir: this.homeDir,
           corsHeaders: this.getCorsHeaders(req),
+          sessionId: url.searchParams.get('sessionId') || undefined,
+          dshGateway: this.gateway,
         });
         return;
       }
@@ -991,35 +1187,39 @@ export class MobileHttpServer {
             .replace(/[^a-z0-9_-]+/g, '-')
             .replace(/^-+|-+$/g, '') ||
           `host-${crypto.randomBytes(3).toString('hex')}`;
+        const requestedKind = pickHostKind(body.kind);
+        const kind: HostConfig['kind'] =
+          requestedKind ??
+          (typeof body.relayToken === 'string' && body.relayToken.trim() ? 'dsh-relay' : 'dsh-direct');
+        const dshUrl = pickTrimmedString(body.dshUrl);
+        const authMode = pickTrimmedString(body.authMode);
+        const launchToken = pickTrimmedString(body.launchToken);
+        const relayToken = pickTrimmedString(body.relayToken);
+        const peerHostId = pickTrimmedString(body.peerHostId);
+        const spkiPin = pickTrimmedString(body.spkiPin);
+        const sshHost = pickTrimmedString(body.sshHost);
+        const fallbackSshHost = pickTrimmedString(body.fallbackSshHost);
+        const sshPort = pickSshPort(body.sshPort);
+        const sshUser = pickTrimmedString(body.sshUser);
+        const sshIdentityFile = pickTrimmedString(body.sshIdentityFile);
+        const remoteHome = pickTrimmedString(body.remoteHome);
         const host: HostConfig = {
           id,
           name,
-          kind:
-            body.kind === 'local' ||
-            body.kind === 'ssh' ||
-            body.kind === 'dsh-direct' ||
-            body.kind === 'dsh-relay' ||
-            body.kind === 'dsh-peer' ||
-            body.kind === 'ssh-tunnel'
-              ? body.kind
-              : body.relayToken
-                ? 'dsh-relay'
-                : 'dsh-direct',
-          platform: body.platform === 'darwin' ? 'darwin' : 'linux',
-          ...(typeof body.dshUrl === 'string' && body.dshUrl.trim() ? { dshUrl: body.dshUrl.trim() } : {}),
-          ...(typeof body.authMode === 'string' ? { authMode: body.authMode as HostConfig['authMode'] } : {}),
-          ...(typeof body.launchToken === 'string' && body.launchToken.trim()
-            ? { launchToken: body.launchToken.trim() }
-            : {}),
-          ...(typeof body.relayToken === 'string' && body.relayToken.trim()
-            ? { relayToken: body.relayToken.trim() }
-            : {}),
-          ...(typeof body.sshHost === 'string' && body.sshHost.trim() ? { sshHost: body.sshHost.trim() } : {}),
-          ...(typeof body.fallbackSshHost === 'string' && body.fallbackSshHost.trim()
-            ? { fallbackSshHost: body.fallbackSshHost.trim() }
-            : {}),
-          ...(typeof body.sshPort === 'number' ? { sshPort: body.sshPort } : {}),
-          ...(typeof body.sshUser === 'string' && body.sshUser.trim() ? { sshUser: body.sshUser.trim() } : {}),
+          kind,
+          platform: pickHostPlatform(body.platform) ?? 'linux',
+          ...(dshUrl ? { dshUrl } : {}),
+          ...(authMode ? { authMode: authMode as HostConfig['authMode'] } : {}),
+          ...(launchToken ? { launchToken } : {}),
+          ...(relayToken ? { relayToken } : {}),
+          ...(peerHostId ? { peerHostId } : {}),
+          ...(spkiPin ? { spkiPin } : {}),
+          ...(sshHost ? { sshHost } : {}),
+          ...(fallbackSshHost ? { fallbackSshHost } : {}),
+          ...(sshPort !== undefined ? { sshPort } : {}),
+          ...(sshUser ? { sshUser } : {}),
+          ...(sshIdentityFile ? { sshIdentityFile } : {}),
+          ...(remoteHome ? { remoteHome } : {}),
           defaultWorkspaces: Array.isArray(body.defaultWorkspaces)
             ? body.defaultWorkspaces.map(String).filter(Boolean)
             : [],
@@ -1048,21 +1248,50 @@ export class MobileHttpServer {
           const existing = this.store.getHost(hostId);
           if (!existing) throw Object.assign(new Error(`Host not found: ${hostId}`), { statusCode: 404 });
           const body = await this.readBodyJson(req);
-          const updated: HostConfig = {
-            ...existing,
-            ...(typeof body.name === 'string' && body.name.trim() ? { name: body.name.trim() } : {}),
-            ...(typeof body.dshUrl === 'string' ? { dshUrl: body.dshUrl.trim() || undefined } : {}),
-            ...(typeof body.authMode === 'string' ? { authMode: body.authMode as HostConfig['authMode'] } : {}),
-            ...(typeof body.launchToken === 'string' ? { launchToken: body.launchToken.trim() || undefined } : {}),
-            ...(typeof body.relayToken === 'string' ? { relayToken: body.relayToken.trim() || undefined } : {}),
-            ...(typeof body.sshHost === 'string' ? { sshHost: body.sshHost.trim() || undefined } : {}),
-            ...(typeof body.fallbackSshHost === 'string'
-              ? { fallbackSshHost: body.fallbackSshHost.trim() || undefined }
-              : {}),
-            ...(Array.isArray(body.defaultWorkspaces)
-              ? { defaultWorkspaces: body.defaultWorkspaces.map(String).filter(Boolean) }
-              : {}),
-          };
+          const updated: HostConfig = { ...existing };
+          const patchTarget = updated as unknown as Record<string, unknown>;
+          if (typeof body.name === 'string' && body.name.trim()) updated.name = body.name.trim();
+          const kind = pickHostKind(body.kind);
+          if (kind) updated.kind = kind;
+          const platform = pickHostPlatform(body.platform);
+          if (platform) updated.platform = platform;
+          const dshUrl = pickTrimmedString(body.dshUrl);
+          if (typeof body.dshUrl === 'string' || body.dshUrl === null) {
+            if (dshUrl) updated.dshUrl = dshUrl;
+            else delete updated.dshUrl;
+          }
+          if (typeof body.authMode === 'string' || body.authMode === null) {
+            const authMode = pickTrimmedString(body.authMode);
+            if (authMode) updated.authMode = authMode as HostConfig['authMode'];
+            else delete updated.authMode;
+          }
+          const optionalStringFields: Array<
+            'launchToken' | 'relayToken' | 'peerHostId' | 'spkiPin' | 'sshHost' | 'fallbackSshHost' | 'sshUser' | 'sshIdentityFile' | 'remoteHome'
+          > = [
+            'launchToken',
+            'relayToken',
+            'peerHostId',
+            'spkiPin',
+            'sshHost',
+            'fallbackSshHost',
+            'sshUser',
+            'sshIdentityFile',
+            'remoteHome',
+          ];
+          for (const field of optionalStringFields) {
+            if (typeof body[field] !== 'string' && body[field] !== null) continue;
+            const value = pickTrimmedString(body[field]);
+            if (value) patchTarget[field] = value;
+            else delete patchTarget[field];
+          }
+          if (typeof body.sshPort === 'number' || typeof body.sshPort === 'string' || body.sshPort === null) {
+            const sshPort = pickSshPort(body.sshPort);
+            if (sshPort !== undefined) updated.sshPort = sshPort;
+            else delete updated.sshPort;
+          }
+          if (Array.isArray(body.defaultWorkspaces)) {
+            updated.defaultWorkspaces = body.defaultWorkspaces.map(String).filter(Boolean);
+          }
           const hosts = this.store.upsertHost(updated);
           this.gateway.disconnectHost(hostId);
           if (updated.dshUrl) {
@@ -1164,7 +1393,10 @@ export class MobileHttpServer {
         const body = await this.readBodyJson(req);
         const decision = body.decision === 'deny' ? 'deny' : 'allow';
         const optionId = typeof body.optionId === 'string' ? body.optionId : undefined;
-        const result = await this.gateway.resolveApproval(approvalId, decision, optionId);
+        const resolveOpts: { editedScope?: string; feedback?: string } = {};
+        if (typeof body.editedScope === 'string') resolveOpts.editedScope = body.editedScope;
+        if (typeof body.feedback === 'string') resolveOpts.feedback = body.feedback;
+        const result = await (this.gateway.resolveApproval as any)(approvalId, decision, optionId, resolveOpts);
         this.sendJson(res, 200, result, req);
         return;
       }
@@ -1219,15 +1451,78 @@ export class MobileHttpServer {
         const sub = sessSubMatch[2];
 
         if (sub === 'messages' && method === 'GET') {
-          const beforeSeq = url.searchParams.get('beforeSeq')
-            ? Number.parseInt(url.searchParams.get('beforeSeq')!, 10)
-            : undefined;
-          const limit = Number.parseInt(url.searchParams.get('limit') || '60', 10) || 60;
-          const page = await this.sessionSync.getSessionMessagesPage(sessionId, { beforeSeq, limit });
+          const parseOptionalInt = (key: string): number | undefined => {
+            const raw = url.searchParams.get(key);
+            if (raw === null || raw.trim() === '') return undefined;
+            const parsed = Number.parseInt(raw, 10);
+            return Number.isFinite(parsed) ? parsed : undefined;
+          };
+          const beforeSeqParam = parseOptionalInt('beforeSeq');
+          const beforeStepIndexParam = parseOptionalInt('beforeStepIndex');
+          const offsetParam = parseOptionalInt('offset');
+          const offset = offsetParam !== undefined ? Math.max(0, offsetParam) : 0;
+          const limit = Math.max(1, Math.min(500, parseOptionalInt('limit') ?? 60));
+          const resolveFull = url.searchParams.get('resolveFull') === '1';
+          const cursorBeforeSeq = beforeSeqParam ?? beforeStepIndexParam;
+
+          if (cursorBeforeSeq === undefined && offset > 0) {
+            // DSH native pages are cursor-based; walk backwards enough to honor an
+            // absolute offset from the oldest retained message.
+            const collected: ChatMessage[] = [];
+            let cursor: number | undefined;
+            let hasMoreFromHost = false;
+            let pages = 0;
+            while (pages < 30) {
+              const pageOpts: { beforeSeq?: number; limit: number } = { limit: 200 };
+              if (cursor !== undefined) pageOpts.beforeSeq = cursor;
+              const page = await this.sessionSync.getSessionMessagesPage(sessionId, pageOpts);
+              pages += 1;
+              if (page.messages.length > 0) collected.unshift(...page.messages);
+              hasMoreFromHost = page.hasMore;
+              const nextCursor =
+                page.nextBeforeSeq ??
+                (typeof page.messages[0]?.seq === 'number' ? page.messages[0].seq : undefined);
+              if (
+                nextCursor === undefined ||
+                nextCursor === cursor ||
+                collected.length >= offset + limit
+              ) {
+                cursor = nextCursor;
+                break;
+              }
+              cursor = nextCursor;
+            }
+            const messages = collected.slice(offset, offset + limit);
+            const sessionForTotal = this.gateway.getSession(sessionId);
+            const total =
+              sessionForTotal?.totalMessages ?? Math.max(collected.length, offset + messages.length);
+            const hasMore =
+              collected.length > offset + limit ||
+              (collected.length <= offset && hasMoreFromHost);
+            const nextBeforeSeq = messages.length
+              ? messages[0].seq ?? cursor
+              : cursor;
+            this.sendJson(res, 200, { messages, total, hasMore, nextBeforeSeq }, req);
+            return;
+          }
+
+          const page = await (this.sessionSync.getSessionMessagesPage as any)(sessionId, {
+            ...(cursorBeforeSeq !== undefined ? { beforeSeq: cursorBeforeSeq } : {}),
+            limit,
+            offset,
+            beforeStepIndex: beforeStepIndexParam,
+            resolveFull,
+          });
+          const sessionForTotal = this.gateway.getSession(sessionId);
           this.sendJson(
             res,
             200,
-            { messages: page.messages, total: page.messages.length, hasMore: page.hasMore, nextBeforeSeq: page.nextBeforeSeq },
+            {
+              messages: page.messages,
+              total: sessionForTotal?.totalMessages ?? page.messages.length,
+              hasMore: page.hasMore,
+              nextBeforeSeq: page.nextBeforeSeq,
+            },
             req,
           );
           return;
@@ -1273,8 +1568,138 @@ export class MobileHttpServer {
 
         if (sub === 'prompt' && method === 'POST') {
           const body = (await this.readBodyJson(req, PROMPT_JSON_LIMIT)) as unknown as SendPromptRequest;
-          await this.gateway.sendPrompt(sessionId, body);
-          this.sendJson(res, 200, { ok: true, session: this.gateway.getSession(sessionId) }, req);
+          const result = (await (this.gateway as any).sendPrompt(sessionId, body)) as
+            | Record<string, unknown>
+            | undefined;
+          const r = result && typeof result === 'object' ? result : {};
+          this.sendJson(
+            res,
+            200,
+            {
+              ok: true,
+              session: sessionFromResult(result) ?? this.gateway.getSession(sessionId),
+              continuedFrom: r.continuedFrom,
+              continuedInPlace: Boolean(r.continuedInPlace),
+              branched: Boolean(r.branched),
+              engine: r.engine,
+            },
+            req,
+          );
+          return;
+        }
+
+        if (sub === 'retry' && method === 'POST') {
+          const body = await this.readBodyJson(req, PROMPT_JSON_LIMIT);
+          const retryOpts: Record<string, unknown> = {};
+          if (typeof body.revertWorkspace === 'boolean') retryOpts.revertWorkspace = body.revertWorkspace;
+          if (typeof body.model === 'string') retryOpts.model = body.model;
+          if (typeof body.provider === 'string') retryOpts.provider = body.provider;
+          if (typeof body.thoughtLevel === 'string') retryOpts.thoughtLevel = body.thoughtLevel;
+          const messageId = typeof body.messageId === 'string' ? body.messageId : undefined;
+          const ret = await (this.gateway as any).retryMessage(sessionId, messageId, retryOpts);
+          const session = sessionFromResult(ret) ?? this.gateway.getSession(sessionId);
+          this.sendJson(res, 200, { ok: true, session }, req);
+          return;
+        }
+
+        if (sub === 'edit' && method === 'POST') {
+          const body = await this.readBodyJson(req, PROMPT_JSON_LIMIT);
+          const editOpts: Record<string, unknown> = {};
+          if (Array.isArray(body.images)) editOpts.images = body.images;
+          if (Array.isArray(body.attachments)) editOpts.attachments = body.attachments;
+          if (Array.isArray(body.mcpContexts)) editOpts.mcpContexts = body.mcpContexts;
+          if (typeof body.revertWorkspace === 'boolean') editOpts.revertWorkspace = body.revertWorkspace;
+          if (typeof body.model === 'string') editOpts.model = body.model;
+          if (typeof body.provider === 'string') editOpts.provider = body.provider;
+          if (typeof body.thoughtLevel === 'string') editOpts.thoughtLevel = body.thoughtLevel;
+          const messageId = typeof body.messageId === 'string' ? body.messageId : '';
+          const ret = await (this.gateway as any).editMessage(
+            sessionId,
+            messageId,
+            String(body.text ?? ''),
+            editOpts,
+          );
+          const session = sessionFromResult(ret) ?? this.gateway.getSession(sessionId);
+          this.sendJson(res, 200, { ok: true, session }, req);
+          return;
+        }
+
+        if (sub === 'revert' && method === 'POST') {
+          const body = await this.readBodyJson(req);
+          const turnIndex =
+            typeof body.turnIndex === 'number' && Number.isFinite(body.turnIndex)
+              ? body.turnIndex
+              : undefined;
+          let target: number | Record<string, unknown>;
+          if (turnIndex !== undefined) target = turnIndex;
+          else if (typeof body.messageId === 'string' && body.messageId) target = { messageId: body.messageId };
+          else if (typeof body.seq === 'number' && Number.isFinite(body.seq)) target = { seq: body.seq };
+          else target = { turnIndex: 0 };
+          const ret = await (this.gateway as any).revertToTurn(sessionId, target);
+          const session = sessionFromResult(ret) ?? this.gateway.getSession(sessionId);
+          const revertedVia =
+            ret && typeof ret === 'object' && typeof (ret as Record<string, unknown>).revertedVia === 'string'
+              ? String((ret as Record<string, unknown>).revertedVia)
+              : 'dsh-fork';
+          this.sendJson(res, 200, { ok: true, session, revertedVia }, req);
+          return;
+        }
+
+        const stepFullMatch = sub.match(/^steps\/(\d+)\/full$/);
+        if (stepFullMatch && method === 'GET') {
+          const stepIndex = Number.parseInt(stepFullMatch[1], 10);
+          let session = this.gateway.getSession(sessionId);
+          if (!session) {
+            session = await this.gateway.followSession(sessionId).catch(() => undefined);
+          }
+          let content = '';
+          let found = false;
+          if (session) {
+            for (const msg of session.messages) {
+              for (const tool of msg.tools ?? []) {
+                if (tool.fullStepIndex !== stepIndex) continue;
+                const candidates: unknown[] = [tool.rawOutput, tool.output, tool.diff, tool.rawInput];
+                for (const candidate of candidates) {
+                  if (candidate === undefined || candidate === null) continue;
+                  const text =
+                    typeof candidate === 'string' ? candidate : JSON.stringify(candidate, null, 2);
+                  if (text) {
+                    content = text;
+                    found = true;
+                    break;
+                  }
+                }
+                if (found) break;
+              }
+              if (found) break;
+              const msgStep = (msg as unknown as Record<string, unknown>).stepIndex;
+              const matches =
+                msgStep === stepIndex ||
+                msg.startStepIndex === stepIndex ||
+                (typeof msg.startStepIndex === 'number' &&
+                  typeof msg.endStepIndex === 'number' &&
+                  stepIndex >= msg.startStepIndex &&
+                  stepIndex <= msg.endStepIndex);
+              if (matches && (msg.text || msg.thinking)) {
+                content = [msg.thinking ? `[thinking]\n${msg.thinking}` : '', msg.text || '']
+                  .filter(Boolean)
+                  .join('\n\n');
+                found = Boolean(content);
+              }
+            }
+            if (!found) {
+              const allTools = session.messages.flatMap((m) => m.tools ?? []);
+              const fallbackTool = allTools[stepIndex];
+              if (fallbackTool) {
+                const raw = fallbackTool.rawOutput ?? fallbackTool.output ?? fallbackTool.rawInput;
+                if (raw !== undefined && raw !== null) {
+                  content = typeof raw === 'string' ? raw : JSON.stringify(raw, null, 2);
+                  found = Boolean(content);
+                }
+              }
+            }
+          }
+          this.sendJson(res, 200, { stepIndex, content, found }, req);
           return;
         }
 
@@ -1318,10 +1743,30 @@ export class MobileHttpServer {
             await this.gateway.sendPrompt(sessionId, {
               text: String(body.text || ''),
               deliveryMode: 'queue',
+              ...(Array.isArray(body.images) ? { images: body.images as SendPromptRequest['images'] } : {}),
+              ...(Array.isArray(body.attachments)
+                ? { attachments: body.attachments as SendPromptRequest['attachments'] }
+                : {}),
+              ...(Array.isArray(body.mcpContexts)
+                ? { mcpContexts: body.mcpContexts as SendPromptRequest['mcpContexts'] }
+                : {}),
             });
-            this.sendJson(res, 200, { queuedMessages: this.gateway.getSessionQueue(sessionId) }, req);
+            const queue = this.gateway.getSessionQueue(sessionId);
+            this.sendJson(res, 200, { ok: true, queuedMessages: queue, queue }, req);
             return;
           }
+        }
+        if (sub === 'queue/reorder' && method === 'POST') {
+          const body = await this.readBodyJson(req);
+          const orderedIds = Array.isArray(body.orderedIds)
+            ? body.orderedIds.map(String)
+            : Array.isArray(body.ids)
+              ? body.ids.map(String)
+              : [];
+          const reordered = await (this.gateway as any).reorderSessionQueue(sessionId, orderedIds);
+          const queue = Array.isArray(reordered) ? reordered : this.gateway.getSessionQueue(sessionId);
+          this.sendJson(res, 200, { ok: true, queue, queuedMessages: queue }, req);
+          return;
         }
         const qSteerMatch = sub.match(/^queue\/([^/]+)\/steer$/);
         if (qSteerMatch && method === 'POST') {
@@ -1334,13 +1779,22 @@ export class MobileHttpServer {
           const qid = safeDecode(qItemMatch[1]);
           if (method === 'PATCH') {
             const body = await this.readBodyJson(req);
-            await this.gateway.updateQueuedMessage(sessionId, qid, { kind: 'edit', text: String(body.text || '') });
-            this.sendJson(res, 200, { queuedMessages: this.gateway.getSessionQueue(sessionId) }, req);
+            const action: Record<string, unknown> = {
+              kind: 'edit',
+              text: String(body.text || ''),
+            };
+            if (Array.isArray(body.images)) action.images = body.images;
+            if (Array.isArray(body.attachments)) action.attachments = body.attachments;
+            if (Array.isArray(body.mcpContexts)) action.mcpContexts = body.mcpContexts;
+            await (this.gateway.updateQueuedMessage as any)(sessionId, qid, action);
+            const queue = this.gateway.getSessionQueue(sessionId);
+            this.sendJson(res, 200, { ok: true, queuedMessages: queue, queue }, req);
             return;
           }
           if (method === 'DELETE') {
             await this.gateway.updateQueuedMessage(sessionId, qid, { kind: 'remove' });
-            this.sendJson(res, 200, { queuedMessages: this.gateway.getSessionQueue(sessionId) }, req);
+            const queue = this.gateway.getSessionQueue(sessionId);
+            this.sendJson(res, 200, { ok: true, queuedMessages: queue, queue }, req);
             return;
           }
         }
@@ -1348,11 +1802,30 @@ export class MobileHttpServer {
         // Side questions (/btw)
         if (sub === 'side-questions' && method === 'POST') {
           const body = await this.readBodyJson(req);
-          const thread = await this.gateway.askSideQuestion(sessionId, String(body.question || ''), {
+          const sqOpts: { anchorMessageId?: string; anchorQuote?: string; threadId?: string } = {
             anchorMessageId: typeof body.anchorMessageId === 'string' ? body.anchorMessageId : undefined,
             anchorQuote: typeof body.anchorQuote === 'string' ? body.anchorQuote : undefined,
-          });
+          };
+          if (typeof body.threadId === 'string' && body.threadId.trim()) {
+            sqOpts.threadId = body.threadId.trim();
+          }
+          const thread = await (this.gateway as any).askSideQuestion(
+            sessionId,
+            String(body.question || ''),
+            sqOpts,
+          );
           this.sendJson(res, 200, { thread }, req);
+          return;
+        }
+        const sqCancelMatch = sub.match(/^side-questions\/([^/]+)\/cancel$/);
+        if (sqCancelMatch && method === 'POST') {
+          const tid = safeDecode(sqCancelMatch[1]);
+          const ret = await (this.gateway as any).cancelSideQuestion(sessionId, tid);
+          const thread =
+            ret && typeof ret === 'object' && 'thread' in ret
+              ? (ret as { thread?: unknown }).thread
+              : ret ?? this.gateway.getSideQuestions(sessionId).find((t) => t.id === tid);
+          this.sendJson(res, 200, { ok: true, thread }, req);
           return;
         }
         const sqDelMatch = sub.match(/^side-questions\/([^/]+)$/);
@@ -1506,6 +1979,17 @@ export class MobileHttpServer {
           this.sendJson(res, 200, { tasks: this.gateway.getSessionBgTasks(sessionId) }, req);
           return;
         }
+        const taskInputMatch = sub.match(/^tasks\/([^/]+)\/input$/);
+        if (taskInputMatch && method === 'POST') {
+          await this.readBodyJson(req).catch(() => ({}));
+          this.sendJson(
+            res,
+            501,
+            { ok: false, error: '当前 DSH 后台任务暂不支持 stdin 输入' },
+            req,
+          );
+          return;
+        }
         const taskKillMatch = sub.match(/^tasks\/([^/]+)\/kill$/);
         if (taskKillMatch && method === 'POST') {
           const killRes = await this.gateway.killJob(sessionId, safeDecode(taskKillMatch[1]));
@@ -1520,10 +2004,115 @@ export class MobileHttpServer {
           this.sendJson(res, 200, { artifacts }, req);
           return;
         }
+        const artRevMatch = sub.match(/^artifacts\/(.+)\/revisions$/);
+        if (artRevMatch && method === 'GET') {
+          const artPath = safeDecode(artRevMatch[1]);
+          const watcher = this.opts.artifactWatcher as unknown as Record<string, unknown>;
+          let revisions: unknown[] = [];
+          const candidates = [
+            'listSessionArtifactRevisions',
+            'listArtifactRevisions',
+            'getSessionArtifactRevisions',
+            'listRevisions',
+          ];
+          for (const candidateName of candidates) {
+            const fn = watcher[candidateName];
+            if (typeof fn !== 'function') continue;
+            try {
+              const value = await (fn as (...args: unknown[]) => Promise<unknown>).call(
+                this.opts.artifactWatcher,
+                sessionId,
+                artPath,
+              );
+              if (Array.isArray(value)) {
+                revisions = value;
+                break;
+              }
+              if (
+                value &&
+                typeof value === 'object' &&
+                Array.isArray((value as { revisions?: unknown }).revisions)
+              ) {
+                revisions = (value as { revisions: unknown[] }).revisions;
+                break;
+              }
+            } catch {
+              // optional revision history is best-effort
+            }
+          }
+          this.sendJson(res, 200, { revisions }, req);
+          return;
+        }
         const artNameMatch = sub.match(/^artifacts\/(.+)$/);
         if (artNameMatch && method === 'GET') {
           const artPath = safeDecode(artNameMatch[1]);
-          const data = await this.opts.artifactWatcher.readSessionArtifact(sessionId, artPath);
+          const watcher = this.opts.artifactWatcher as unknown as {
+            readSessionArtifact?: (
+              sessionId: string,
+              artifactPath: string,
+              revision?: string | { revisionId?: string },
+            ) => Promise<{ content?: string; mimeType?: string; binary?: boolean } | null>;
+            readSessionArtifactRaw?: (
+              sessionId: string,
+              artifactPath: string,
+            ) => Promise<{ buffer?: Buffer; mimeType?: string } | Buffer | Uint8Array | string | null>;
+          };
+          if (url.searchParams.get('raw') === '1') {
+            let raw: unknown;
+            if (typeof watcher.readSessionArtifactRaw === 'function') {
+              raw = await watcher.readSessionArtifactRaw(sessionId, artPath);
+            } else if (typeof watcher.readSessionArtifact === 'function') {
+              raw = await watcher.readSessionArtifact(sessionId, artPath);
+            } else {
+              raw = null;
+            }
+            if (!raw) throw Object.assign(new Error('Artifact not found'), { statusCode: 404 });
+            let buf: Buffer;
+            let mimeType = mimeFromPath(artPath);
+            if (Buffer.isBuffer(raw)) {
+              buf = raw;
+            } else if (raw instanceof Uint8Array) {
+              buf = Buffer.from(raw);
+            } else if (typeof raw === 'string') {
+              buf = Buffer.from(raw, 'utf8');
+            } else {
+              const r = raw as Record<string, unknown>;
+              if (typeof r.mimeType === 'string') mimeType = r.mimeType;
+              else if (typeof r.contentType === 'string') mimeType = r.contentType;
+              const b = r.buffer ?? r.data ?? r.bytes ?? r.content;
+              if (Buffer.isBuffer(b)) {
+                buf = b;
+              } else if (b instanceof Uint8Array) {
+                buf = Buffer.from(b);
+              } else if (typeof b === 'string') {
+                const isBase64 =
+                  Boolean(r.base64) ||
+                  r.encoding === 'base64' ||
+                  (r.binary === true && !mimeType.startsWith('text/') && !mimeType.includes('json'));
+                buf = Buffer.from(b, isBase64 ? 'base64' : 'utf8');
+              } else {
+                throw Object.assign(new Error('Artifact not found'), { statusCode: 404 });
+              }
+            }
+            res.writeHead(200, {
+              'Content-Type': mimeType || 'application/octet-stream',
+              'Content-Length': String(buf.length),
+              'Cache-Control': 'private, max-age=60',
+              ...SECURITY_HEADERS,
+              ...this.getCorsHeaders(req),
+            });
+            res.end(buf);
+            return;
+          }
+          if (typeof watcher.readSessionArtifact !== 'function') {
+            throw Object.assign(new Error('Artifact not found'), { statusCode: 404 });
+          }
+          const revisionId = url.searchParams.get('revisionId') || undefined;
+          const data = await watcher.readSessionArtifact(
+            sessionId,
+            artPath,
+            revisionId ? { revisionId } : undefined,
+          );
           if (!data) throw Object.assign(new Error('Artifact not found'), { statusCode: 404 });
           this.sendJson(res, 200, data, req);
           return;
@@ -1547,8 +2136,17 @@ export class MobileHttpServer {
           return;
         }
         if (method === 'DELETE') {
-          await this.gateway.updateSession(sessionId, { archived: true });
-          this.sendJson(res, 200, { ok: true }, req);
+          const archiveOnly = url.searchParams.get('archive') === '1';
+          const gw = this.gateway as any;
+          let result: unknown;
+          if (typeof gw.deleteSession === 'function') {
+            result = await gw.deleteSession(sessionId, { archiveOnly });
+          } else {
+            await this.gateway.updateSession(sessionId, { archived: true });
+            result = { ok: true, sessionId, archived: true, deleted: false };
+          }
+          const extra = result && typeof result === 'object' ? (result as Record<string, unknown>) : {};
+          this.sendJson(res, 200, { ok: true, ...extra }, req);
           return;
         }
       }
@@ -1574,30 +2172,51 @@ export class MobileHttpServer {
   }
 
   private serveStaticFile(pathname: string, res: http.ServerResponse): void {
+    const webRoot = path.resolve(this.webDistDir);
     const clean = pathname === '/' ? '/index.html' : pathname;
-    const candidate = path.resolve(this.webDistDir, `.${clean}`);
-    if (!candidate.startsWith(path.resolve(this.webDistDir))) {
+    const candidate = path.resolve(webRoot, `.${clean}`);
+    if (!candidate.startsWith(webRoot + path.sep) && candidate !== webRoot) {
       res.writeHead(403);
       res.end('Forbidden');
       return;
     }
 
     let filePath = candidate;
-    if (!fs.existsSync(filePath) || fs.statSync(filePath).isDirectory()) {
+    const existsAsFile = fs.existsSync(filePath) && !fs.statSync(filePath).isDirectory();
+    if (!existsAsFile) {
+      // Never turn missing asset requests into the SPA HTML: a service worker or
+      // browser cache can otherwise poison hashed/static asset URLs.
+      if (isStaticAssetRequest(pathname)) {
+        res.writeHead(404, {
+          'Content-Type': 'text/plain; charset=utf-8',
+          'Cache-Control': 'no-store',
+          ...SECURITY_HEADERS,
+        });
+        res.end('Not Found');
+        return;
+      }
       filePath = path.join(this.webDistDir, 'index.html');
     }
     if (!fs.existsSync(filePath)) {
-      res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
-      res.end('DSH Mobile web bundle not built yet. Run: npm run build:web');
+      res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' });
+      res.end('ENDLINK web bundle not built yet. Run: npm run build:web');
       return;
     }
 
     const ext = path.extname(filePath).toLowerCase();
     const mime = STATIC_MIME[ext] || 'application/octet-stream';
-    const isHtml = ext === '.html';
+    const normalizedPath = clean.replace(/\\/g, '/');
+    const isHashedAsset =
+      normalizedPath.startsWith('/assets/') &&
+      existsAsFile &&
+      ext !== '.html' &&
+      ext !== '.webmanifest';
+    const cacheControl = isHashedAsset
+      ? 'public, max-age=31536000, immutable'
+      : 'no-cache, must-revalidate';
     res.writeHead(200, {
       'Content-Type': mime,
-      'Cache-Control': isHtml ? 'no-cache' : 'public, max-age=31536000, immutable',
+      'Cache-Control': cacheControl,
       ...SECURITY_HEADERS,
     });
     fs.createReadStream(filePath).pipe(res);

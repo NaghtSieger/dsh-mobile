@@ -85,6 +85,18 @@ interface AuxPaneProps {
   forcedTab?: AuxPaneTab;
 }
 
+const OFFICE_EXTENSIONS = ['docx', 'xlsx', 'pptx', 'doc', 'xls', 'ppt'];
+function isSshCapabilityMessage(msg: string | null | undefined): boolean {
+  if (!msg) return false;
+  return /ssh|fallback|shell|not configured|no shell|capabilit/i.test(msg);
+}
+const BROWSER_STATUS_LABEL: Record<'connecting' | 'connected' | 'closed' | 'error', string> = {
+  connecting: '连接中',
+  connected: '已连接',
+  closed: '已断开',
+  error: '连接异常',
+};
+
 /* =========================================================================
    Shared Helpers: CSV, Balanced HLJS Per-Line Spans, Mermaid, JSON Tree, Inline Comments
    ========================================================================= */
@@ -605,6 +617,7 @@ export const AuxPaneContent: React.FC<AuxPaneProps> = ({ mode, forcedCloseAriaLa
   };
   const hostId = activeSession?.hostId || hosts[0]?.id || 'local';
   const workspace = activeSession?.workspace || hosts[0]?.defaultWorkspaces?.[0] || '~';
+  const theme: ThemeMode = prefs.theme || 'dsh-dark';
 
   const [plusMenuOpen, setPlusMenuOpen] = useState(false);
   const [mcpEntrypoints, setMcpEntrypoints] = useState<McpAppEntrypoint[]>([]);
@@ -662,10 +675,97 @@ export const AuxPaneContent: React.FC<AuxPaneProps> = ({ mode, forcedCloseAriaLa
   }, [activeSession?.messages]);
 
   useEffect(() => {
-    if (activeDockedSurfaceId && !dockedA2uiSurfaces.some((s) => s.surfaceId === activeDockedSurfaceId)) {
+    if (
+      activeDockedSurfaceId &&
+      !dockedA2uiSurfaces.some((s) => (s.surfaceId || s.id) === activeDockedSurfaceId)
+    ) {
       setActiveDockedSurfaceId(null);
     }
   }, [dockedA2uiSurfaces, activeDockedSurfaceId]);
+
+  // Tracks an explicit user switch away from a docked surface (Web/Dev Server button)
+  // so auto-selection does not immediately steal focus back.
+  const userDismissedDockRef = useRef(false);
+  const handleSelectDockedSurface = useCallback((id: string | null) => {
+    userDismissedDockRef.current = id === null;
+    setActiveDockedSurfaceId(id);
+  }, []);
+
+  // A2UI dock cards may request opening the Preview tab on a specific docked surface.
+  useEffect(() => {
+    const onOpenDock = (ev: Event) => {
+      const detail = (ev as CustomEvent).detail as
+        | { surfaceId?: string; card?: A2UICardData }
+        | undefined;
+      const sid = detail?.surfaceId || detail?.card?.surfaceId || detail?.card?.id;
+      userDismissedDockRef.current = false;
+      if (sid) setActiveDockedSurfaceId(sid);
+      setAuxTab('preview');
+    };
+    window.addEventListener('endlink:open-a2ui-dock', onOpenDock as EventListener);
+    window.addEventListener('agy:open-a2ui-dock', onOpenDock as EventListener);
+    return () => {
+      window.removeEventListener('endlink:open-a2ui-dock', onOpenDock as EventListener);
+      window.removeEventListener('agy:open-a2ui-dock', onOpenDock as EventListener);
+    };
+  }, [setAuxTab]);
+
+  // While on Preview with no explicitly chosen docked surface, default to the last docked surface.
+  useEffect(() => {
+    if (auxTab !== 'preview') return;
+    if (userDismissedDockRef.current) return;
+    if (activeDockedSurfaceId || dockedA2uiSurfaces.length === 0) return;
+    const last = dockedA2uiSurfaces[dockedA2uiSurfaces.length - 1];
+    const sid = last.surfaceId || last.id;
+    if (sid) setActiveDockedSurfaceId(sid);
+  }, [auxTab, activeDockedSurfaceId, dockedA2uiSurfaces]);
+
+  useEffect(() => {
+    if (auxTab !== 'preview') userDismissedDockRef.current = false;
+  }, [auxTab]);
+
+  // Consume a pending docked A2UI surface left in sessionStorage while the sheet was unmounted.
+  useEffect(() => {
+    const PENDING_KEY = 'endlink:pendingAuxA2uiSurface';
+    let raw: string | null = null;
+    try {
+      raw = sessionStorage.getItem(PENDING_KEY);
+    } catch {
+      return;
+    }
+    if (!raw) return;
+    let parsed: { surfaceId?: string; card?: A2UICardData } | null = null;
+    try {
+      parsed = JSON.parse(raw) as { surfaceId?: string; card?: A2UICardData };
+    } catch {
+      try {
+        sessionStorage.removeItem(PENDING_KEY);
+      } catch {
+        // ignore
+      }
+      return;
+    }
+    const wanted = parsed?.surfaceId || parsed?.card?.surfaceId || parsed?.card?.id;
+    if (!wanted) {
+      try {
+        sessionStorage.removeItem(PENDING_KEY);
+      } catch {
+        // ignore
+      }
+      return;
+    }
+    const match = dockedA2uiSurfaces.find((s) => (s.surfaceId || s.id) === wanted);
+    if (!match && dockedA2uiSurfaces.length === 0) return; // wait for docked surfaces projection to arrive
+    const target = match || dockedA2uiSurfaces[dockedA2uiSurfaces.length - 1];
+    const sid = target?.surfaceId || target?.id || wanted;
+    try {
+      sessionStorage.removeItem(PENDING_KEY);
+    } catch {
+      // ignore
+    }
+    setActiveDockedSurfaceId(sid);
+    setAuxTab('preview');
+  }, [dockedA2uiSurfaces, setAuxTab]);
 
   const loadLaunchers = useCallback(async () => {
     const eps = await api.listMcpAppEntrypoints(hostId, workspace).catch(() => [] as McpAppEntrypoint[]);
@@ -678,13 +778,15 @@ export const AuxPaneContent: React.FC<AuxPaneProps> = ({ mode, forcedCloseAriaLa
     }
   }, [plusMenuOpen, auxTab, loadLaunchers]);
 
-  const closeAriaLabel =
-    forcedCloseAriaLabel ||
-    (auxTab === 'artifacts'
-      ? '关闭制品面板'
-      : auxTab === 'git'
-        ? '关闭 Git 变更'
-        : '关闭辅助面板');
+  const closeAriaLabelByTab: Record<AuxPaneTab, string> = {
+    files: '关闭文件面板',
+    git: '关闭 Git 变更面板',
+    terminal: '关闭终端面板',
+    artifacts: '关闭制品面板',
+    preview: '关闭预览面板',
+    'mcp-app': '关闭 MCP App 面板',
+  };
+  const closeAriaLabel = closeAriaLabelByTab[auxTab] || forcedCloseAriaLabel || '关闭辅助面板';
 
   const closePane = () => {
     if (prefs.auxMaximized) {
@@ -985,7 +1087,7 @@ export const AuxPaneContent: React.FC<AuxPaneProps> = ({ mode, forcedCloseAriaLa
                     activateAuxTab(item.id);
                   }}
                   className="truncate max-w-[140px]"
-                  title={item.filePath || item.artifactName || item.sidecarUri || item.previewUrl || item.label}
+                  title={item.filePath || item.artifactName || item.previewUrl || item.label}
                 >
                   {item.label}
                 </button>
@@ -1073,6 +1175,7 @@ export const AuxPaneContent: React.FC<AuxPaneProps> = ({ mode, forcedCloseAriaLa
           <FilesAndSearchTab
             hostId={hostId}
             workspace={workspace}
+            sessionId={activeSession?.id}
             pendingFilePath={pendingAuxFilePath}
             pendingSelection={pendingAuxFileSelection}
             onClearPendingFilePath={() => {
@@ -1080,14 +1183,13 @@ export const AuxPaneContent: React.FC<AuxPaneProps> = ({ mode, forcedCloseAriaLa
             }}
             serverUrl={conn.serverUrl}
             token={conn.token}
-            theme={prefs.theme}
+            theme={theme}
             reviewComments={reviewComments}
             onEditComment={handleEditReviewComment}
             onDeleteComment={removeReviewComment}
-            onRegisterOpenFile={(sel) => openAuxPane('files', { filePath: sel.path, startLine: sel.startLine, endLine: sel.endLine })}
             onInsertChat={(text) => {
               insertIntoComposer(text);
-              showToast('已将代码片段添加到输入框');
+              showToast('已将文件引用添加到输入框');
             }}
             onAddComment={(target) => setCommentTarget(target)}
           />
@@ -1113,7 +1215,7 @@ export const AuxPaneContent: React.FC<AuxPaneProps> = ({ mode, forcedCloseAriaLa
             sessionId={activeSession?.id}
             serverUrl={conn.serverUrl}
             token={conn.token}
-            theme={prefs.theme}
+            theme={theme}
             sessionTerminalLog={activeSession?.terminalLog || []}
             onSendToAgent={(text) => {
               insertIntoComposer(text);
@@ -1128,11 +1230,10 @@ export const AuxPaneContent: React.FC<AuxPaneProps> = ({ mode, forcedCloseAriaLa
             hostId={hostId}
             serverUrl={conn.serverUrl}
             token={conn.token}
-            theme={prefs.theme}
+            theme={theme}
             artifactWidth={settings.artifactWidth}
             pendingArtifactName={pendingArtifactName}
             onConsumePendingArtifact={() => setPendingArtifactName(null)}
-            onRegisterOpenArtifact={(name) => openAuxPane('artifacts', { artifactName: name, label: name })}
             reviewComments={reviewComments}
             onEditComment={handleEditReviewComment}
             onDeleteComment={removeReviewComment}
@@ -1160,12 +1261,12 @@ export const AuxPaneContent: React.FC<AuxPaneProps> = ({ mode, forcedCloseAriaLa
             sessionId={activeSession?.id}
             serverUrl={conn.serverUrl}
             token={conn.token}
-            theme={prefs.theme}
+            theme={theme}
             initialUrl={previewUrl}
             onUrlChange={setPreviewUrl}
             dockedSurfaces={dockedA2uiSurfaces}
             activeDockedSurfaceId={activeDockedSurfaceId}
-            onSelectDockedSurface={setActiveDockedSurfaceId}
+            onSelectDockedSurface={handleSelectDockedSurface}
             recentBrowserScreenshots={
               activeSession?.messages
                 .flatMap((m) => m.tools || [])
@@ -1187,7 +1288,7 @@ export const AuxPaneContent: React.FC<AuxPaneProps> = ({ mode, forcedCloseAriaLa
             hostId={hostId}
             workspace={workspace}
             sessionId={activeSession?.id}
-            theme={prefs.theme}
+            theme={theme}
             activeEntrypoint={pendingMcpApp}
             entrypoints={mcpEntrypoints}
             onSelectEntrypoint={(ep) => {
@@ -1264,6 +1365,16 @@ export const AuxPaneSheet: React.FC<{ forcedCloseAriaLabel?: string; forcedTab?:
   forcedTab,
 }) => {
   const { setOverlay } = useAppStore();
+  const ariaLabel =
+    forcedTab === 'git'
+      ? 'Git 变更面板'
+      : forcedTab === 'artifacts'
+        ? '制品面板'
+        : forcedTab === 'terminal'
+          ? '终端面板'
+          : forcedTab === 'preview'
+            ? '预览面板'
+            : '工作区辅助面板';
   return (
     <ResponsiveSheet
       open
@@ -1272,7 +1383,7 @@ export const AuxPaneSheet: React.FC<{ forcedCloseAriaLabel?: string; forcedTab?:
       desktopVariant="modal"
       maxWidthClass="lg:max-w-[920px]"
       stripe="cyan"
-      ariaLabel="工作区辅助面板"
+      ariaLabel={ariaLabel}
       panelClassName="h-[88dvh]"
     >
       <AuxPaneContent mode="sheet" forcedCloseAriaLabel={forcedCloseAriaLabel} forcedTab={forcedTab} />
@@ -1287,6 +1398,7 @@ export const AuxPaneSheet: React.FC<{ forcedCloseAriaLabel?: string; forcedTab?:
 const FilesAndSearchTab: React.FC<{
   hostId: string;
   workspace: string;
+  sessionId?: string;
   pendingFilePath?: string | null;
   pendingSelection?: AuxFileSelection | null;
   onClearPendingFilePath?: () => void;
@@ -1296,7 +1408,6 @@ const FilesAndSearchTab: React.FC<{
   reviewComments: ReviewComment[];
   onEditComment: (c: ReviewComment, text: string) => void;
   onDeleteComment: (id: string) => void;
-  onRegisterOpenFile: (sel: AuxFileSelection) => void;
   onInsertChat: (text: string) => void;
   onAddComment: (target: {
     targetType: 'file';
@@ -1308,6 +1419,7 @@ const FilesAndSearchTab: React.FC<{
 }> = ({
   hostId,
   workspace,
+  sessionId,
   pendingFilePath,
   pendingSelection,
   onClearPendingFilePath,
@@ -1317,11 +1429,10 @@ const FilesAndSearchTab: React.FC<{
   reviewComments,
   onEditComment,
   onDeleteComment,
-  onRegisterOpenFile,
   onInsertChat,
   onAddComment,
 }) => {
-  const { showToast } = useAppStore();
+  const { showToast, registerOpenAuxTab } = useAppStore();
   const [relPath, setRelPath] = useState('');
   const [entries, setEntries] = useState<FileTreeEntry[]>([]);
   const [expandedDirs, setExpandedDirs] = useState<Record<string, FileTreeEntry[]>>({});
@@ -1407,7 +1518,7 @@ const FilesAndSearchTab: React.FC<{
     let cancelled = false;
     const timer = window.setTimeout(() => {
       api
-        .listWorkspaceFiles(hostId, workspace, q)
+        .listWorkspaceFiles(hostId, workspace, q, 500, sessionId)
         .then((items) => {
           if (!cancelled) setQuickResults(items.slice(0, 120));
         })
@@ -1419,7 +1530,7 @@ const FilesAndSearchTab: React.FC<{
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [filter, subView, hostId, workspace]);
+  }, [filter, subView, hostId, workspace, sessionId]);
 
   const toggleExpandDir = async (dirPath: string) => {
     if (dirPath in expandedDirs) {
@@ -1473,12 +1584,18 @@ const FilesAndSearchTab: React.FC<{
         setEditDraft(res.content || '');
         setHighlightRange(rangeStart ? { start: rangeStart, end: rangeEnd } : null);
         setVisibleLineLimit(rangeStart && rangeStart > 500 ? rangeStart + 250 : 600);
-        onRegisterOpenFile({ path: targetPath, startLine: rangeStart, endLine: rangeEnd });
+        // Persist the open file tab without mutating pendingAuxFilePath (prevents the reopen/re-fetch loop).
+        registerOpenAuxTab('files', {
+          filePath: targetPath,
+          startLine: rangeStart,
+          endLine: rangeEnd,
+          label: targetPath.split('/').filter(Boolean).pop() || targetPath,
+        });
       } catch (err) {
         showToast(err instanceof Error ? err.message : '打开文件失败', 'error');
       }
     },
-    [hostId, workspace, normalizeWorkspaceRelPath, onRegisterOpenFile, showToast],
+    [hostId, workspace, normalizeWorkspaceRelPath, registerOpenAuxTab, showToast],
   );
 
   // Open pending file & jump to #Lstart-Lend range (WB-FILE-03)
@@ -1531,29 +1648,13 @@ const FilesAndSearchTab: React.FC<{
     if (!searchQuery.trim()) return;
     setSearching(true);
     try {
-      const hasExtraFlags = searchRegex || searchCase || searchWholeWord || Boolean(searchGlob.trim());
-      if (!hasExtraFlags) {
-        const res = await api.searchWorkspaceCode(hostId, workspace, searchQuery.trim(), 80);
-        setMatches(res.matches || []);
-      } else {
-        const qs = new URLSearchParams({
-          hostId,
-          workspace,
-          q: searchQuery.trim(),
-          limit: '80',
-        });
-        if (searchRegex) qs.set('regex', '1');
-        if (searchCase) qs.set('caseSensitive', '1');
-        if (searchWholeWord) qs.set('wholeWord', '1');
-        if (searchGlob.trim()) qs.set('glob', searchGlob.trim());
-        const base = api.getServerUrl();
-        const headers: Record<string, string> = {};
-        if (api.getToken()) headers.Authorization = `Bearer ${api.getToken()}`;
-        const resp = await fetch(`${base}/api/workspace/search?${qs.toString()}`, { headers });
-        if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
-        const data = (await resp.json()) as { matches?: CodeSearchMatch[] };
-        setMatches(data.matches || []);
-      }
+      const res = await api.searchWorkspaceCode(hostId, workspace, searchQuery.trim(), 200, {
+        regex: searchRegex,
+        caseSensitive: searchCase,
+        wholeWord: searchWholeWord,
+        glob: searchGlob.trim() || undefined,
+      });
+      setMatches(res.matches || []);
     } catch (err) {
       setMatches([]);
       showToast(err instanceof Error ? err.message : '代码搜索失败', 'error');
@@ -1687,6 +1788,7 @@ const FilesAndSearchTab: React.FC<{
     const isAudio = ['mp3', 'wav', 'ogg', 'm4a', 'aac', 'flac'].includes(ext);
     const isVideo = ['mp4', 'webm', 'mov', 'm4v'].includes(ext);
     const isPdf = ext === 'pdf';
+    const isOffice = OFFICE_EXTENSIONS.includes(ext);
     const isCsv = ext === 'csv';
     const isJson = ext === 'json';
     const isMd = ext === 'md' || ext === 'markdown';
@@ -1702,6 +1804,10 @@ const FilesAndSearchTab: React.FC<{
     const authMediaSrc = openedFile.mediaUrl
       ? buildAuthenticatedMediaSrc(api.getServerUrl(), api.getToken(), openedFile.mediaUrl, mediaTicket)
       : api.getMediaUrl(hostId, fullPathForMedia, mediaTicket || undefined);
+    const officeRenderUrl =
+      isOffice && sessionId
+        ? api.getOfficeRenderUrl(sessionId, openedFile.path, mediaTicket || undefined)
+        : null;
 
     const hasRichPreview = isMd || isHtml || isCsv || isJson;
 
@@ -1936,6 +2042,43 @@ const FilesAndSearchTab: React.FC<{
               src={authMediaSrc}
               className="w-full max-h-[65dvh] r-sm border g-rule bg-black"
             />
+          ) : isOffice ? (
+            <div className="space-y-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-[11px] font-mono g-ink-3">
+                  {officeRenderUrl ? 'OfficeKit 渲染预览' : '当前会话不可用 OfficeKit 预览，请下载原文件查看'}
+                </span>
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => void handleDownloadFile(openedFile.path)}
+                    className="g-card h-7 px-2.5 r-xs text-[11px] font-mono g-cyan"
+                  >
+                    下载原文件
+                  </button>
+                  {officeRenderUrl && (
+                    <button
+                      type="button"
+                      onClick={() => void openExternalUrl(officeRenderUrl)}
+                      className="g-card h-7 px-2.5 r-xs text-[11px] font-mono g-ink-2"
+                    >
+                      新窗口打开
+                    </button>
+                  )}
+                </div>
+              </div>
+              {officeRenderUrl ? (
+                <iframe
+                  title={openedFile.name}
+                  src={officeRenderUrl}
+                  className="w-full h-[62dvh] border g-rule rounded bg-white"
+                />
+              ) : (
+                <div className="py-10 text-center text-xs g-ink-3">
+                  请选择一个会话后通过 OfficeKit 渲染该 Office 文档，或直接下载查看
+                </div>
+              )}
+            </div>
           ) : isPdf && authMediaSrc ? (
             <div className="space-y-2">
               <div className="flex justify-end">
@@ -2435,7 +2578,7 @@ const FilesAndSearchTab: React.FC<{
               onChange={(e) => setFilter(e.target.value)}
               placeholder={
                 subView === 'quick'
-                  ? '输入文件名模糊搜索整个工作区 (含 .agents / .gitignore)...'
+                  ? '输入文件名模糊搜索整个工作区 (含 .gitignore)...'
                   : '筛选目录或输入 >=2 字符全库找文件...'
               }
               className="flex-1 h-8 px-2.5 rounded-lg bg-[var(--g-glass-card)] border g-rule-2 text-[12px] g-ink-1 outline-none"
@@ -2603,7 +2746,15 @@ const GitFullTab: React.FC<{
   onAddComment,
   onSendPrompt,
 }) => {
-  const { showToast } = useAppStore();
+  const { showToast, hostStates, hosts } = useAppStore();
+  const hostNeedsSsh = useMemo(() => {
+    const hs = hostStates[hostId];
+    if (hs?.hasShellAccess === false) return true;
+    const h = hosts.find((x) => x.id === hostId);
+    if (!h) return false;
+    if (h.kind === 'local' || h.kind === 'ssh') return false;
+    return !h.sshHost?.trim() && !h.fallbackSshHost?.trim();
+  }, [hostStates, hosts, hostId]);
   const [gitView, setGitView] = useState<'changes' | 'history'>('changes');
   const [status, setStatus] = useState<GitStatusResult | null>(null);
   const [branches, setBranches] = useState<GitBranchInfo[]>([]);
@@ -2613,6 +2764,7 @@ const GitFullTab: React.FC<{
   const [selectedFile, setSelectedFile] = useState('');
   const [selectedCached, setSelectedCached] = useState(false);
   const [diffText, setDiffText] = useState('');
+  const [diffError, setDiffError] = useState<string | null>(null);
   const [splitMode, setSplitMode] = useState(false);
   const [diffWrap, setDiffWrap] = useState(false);
 
@@ -2632,14 +2784,17 @@ const GitFullTab: React.FC<{
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [branchError, setBranchError] = useState<string | null>(null);
 
   const loadDiff = useCallback(
     async (file?: string, cached = false) => {
+      setDiffError(null);
       try {
         const res = await api.gitDiff(hostId, workspace, file || undefined, { cached });
         setDiffText(res.diff || '');
-      } catch {
+      } catch (err) {
         setDiffText('');
+        setDiffError(err instanceof Error ? err.message : '读取差异失败');
       }
     },
     [hostId, workspace],
@@ -2649,12 +2804,19 @@ const GitFullTab: React.FC<{
     setLoading(true);
     setError(null);
     try {
-      const [st, br] = await Promise.all([
+      const [st, brResult] = await Promise.all([
         api.gitStatus(hostId, workspace),
-        api.gitBranches(hostId, workspace).catch(() => [] as GitBranchInfo[]),
+        api
+          .gitBranches(hostId, workspace)
+          .then((branches) => ({ branches, error: null as string | null }))
+          .catch((err) => ({
+            branches: [] as GitBranchInfo[],
+            error: err instanceof Error ? err.message : '读取 Git 分支失败',
+          })),
       ]);
       setStatus(st);
-      setBranches(br);
+      setBranches(brResult.branches);
+      setBranchError(brResult.error);
       if (st.isRepo && st.files.length > 0) {
         const parts = partitionGitFiles(st.files);
         const defaultEntry = parts.staged[0]
@@ -2671,6 +2833,7 @@ const GitFullTab: React.FC<{
       } else {
         setSelectedFile('');
         setDiffText('');
+        setDiffError(null);
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : '读取 Git 状态失败');
@@ -2753,7 +2916,7 @@ const GitFullTab: React.FC<{
     }
   };
 
-  // Real AI Commit Message Generation (WB-GIT-03)
+  // Commit message generation (local heuristic analyzer, WB-GIT-03)
   const handleGenerateCommitMsg = async () => {
     if (!status || (status.files.length === 0 && !amendCommit)) return;
     setGeneratingAiMsg(true);
@@ -2761,10 +2924,10 @@ const GitFullTab: React.FC<{
       const res = await api.gitGenerateCommitMessage(hostId, workspace);
       if (res.message?.trim()) {
         setCommitMsg(res.message.trim());
-        showToast('已生成 AI Commit Message');
+        showToast('已生成提交说明');
       }
     } catch (err) {
-      showToast(err instanceof Error ? err.message : 'AI 生成提交信息失败', 'error');
+      showToast(err instanceof Error ? err.message : '生成提交说明失败', 'error');
     } finally {
       setGeneratingAiMsg(false);
     }
@@ -2792,6 +2955,19 @@ const GitFullTab: React.FC<{
     );
   }
   if (error) {
+    if (hostNeedsSsh || isSshCapabilityMessage(error)) {
+      return (
+        <div className="flex-1 flex flex-col items-center justify-center gap-2 p-6 text-center">
+          <div
+            className="g-card r-sm p-4 text-[12px] font-medium max-w-md"
+            style={{ borderColor: 'var(--g-ochre)', color: 'var(--g-ochre)' }}
+          >
+            当前 DSH 远端节点未配置 SSH，Git 壳层操作需配置 SSH 回退地址
+          </div>
+          {error && <div className="text-[11px] font-mono g-ink-3 break-words max-w-md">{error}</div>}
+        </div>
+      );
+    }
     return (
       <div
         className="flex-1 flex items-center justify-center p-6 text-xs font-mono text-center"
@@ -2802,6 +2978,21 @@ const GitFullTab: React.FC<{
     );
   }
   if (!status?.isRepo) {
+    if (hostNeedsSsh) {
+      return (
+        <div className="flex-1 flex flex-col items-center justify-center gap-2 p-6 text-center">
+          <div
+            className="g-card r-sm p-4 text-[12px] font-medium max-w-md"
+            style={{ borderColor: 'var(--g-ochre)', color: 'var(--g-ochre)' }}
+          >
+            当前 DSH 远端节点未配置 SSH，Git 壳层操作需配置 SSH 回退地址
+          </div>
+          <div className="text-[11px] font-mono g-ink-3">
+            在主机设置中为该节点补充 SSH 回退地址后即可读取 Git 状态、Diff 与提交历史。
+          </div>
+        </div>
+      );
+    }
     return (
       <div className="flex-1 flex items-center justify-center p-6 text-xs g-ink-3">
         当前工作区不是 Git 仓库
@@ -3037,10 +3228,10 @@ const GitFullTab: React.FC<{
         {hasSession && onSendPrompt && gitView === 'changes' && (
           <button
             type="button"
-            onClick={() => void onSendPrompt('Please review the current git changes in the workspace.')}
+            onClick={() => void onSendPrompt('请评审当前工作区的 Git 变更。')}
             className="g-card h-7 px-2 r-xs text-[10.5px] font-mono g-cyan"
           >
-            AI 评审
+            评审变更
           </button>
         )}
 
@@ -3073,6 +3264,24 @@ const GitFullTab: React.FC<{
           <IconRestart className="w-3.5 h-3.5" />
         </button>
       </div>
+
+      {branchError && !hostNeedsSsh && (
+        <div
+          className="px-3 py-1.5 border-b g-rule text-[11px] font-mono"
+          style={{ background: 'var(--g-ochre-soft)', color: 'var(--g-ochre)' }}
+        >
+          读取 Git 分支失败：{branchError}
+        </div>
+      )}
+
+      {hostNeedsSsh && (
+        <div
+          className="px-3 py-1.5 border-b g-rule text-[11px] font-mono"
+          style={{ background: 'var(--g-ochre-soft)', color: 'var(--g-ochre)' }}
+        >
+          当前 DSH 远端节点未配置 SSH，Git 壳层操作需配置 SSH 回退地址
+        </div>
+      )}
 
       {/* Branch Switcher + Create + Delete Drawer (WB-GIT-03) */}
       {branchMenuOpen && (
@@ -3255,7 +3464,7 @@ const GitFullTab: React.FC<{
                     onClick={() => void handleGenerateCommitMsg()}
                     className="g-card h-7 px-2.5 r-xs text-[10.5px] font-mono g-cyan shrink-0"
                   >
-                    {generatingAiMsg ? 'AI 生成中...' : 'AI 摘要'}
+                    {generatingAiMsg ? '生成中...' : '智能摘要'}
                   </button>
                   <button
                     type="button"
@@ -3307,7 +3516,19 @@ const GitFullTab: React.FC<{
               )}
 
               <div className="flex-1 min-h-0 overflow-auto phone-scroll g-code p-2">
-                {!diffText ? (
+                {diffError ? (
+                  <div
+                    className="p-3 r-sm g-card border text-[11.5px] font-mono"
+                    style={{
+                      borderColor: hostNeedsSsh || isSshCapabilityMessage(diffError) ? 'var(--g-ochre)' : 'var(--g-red)',
+                      color: hostNeedsSsh || isSshCapabilityMessage(diffError) ? 'var(--g-ochre)' : 'var(--g-red)',
+                    }}
+                  >
+                    {hostNeedsSsh || isSshCapabilityMessage(diffError)
+                      ? '当前 DSH 远端节点未配置 SSH，Git 壳层操作需配置 SSH 回退地址'
+                      : `读取差异失败：${diffError}`}
+                  </div>
+                ) : !diffText ? (
                   <div className="py-8 text-center text-xs font-mono g-ink-3">(无文本差异)</div>
                 ) : (
                   <DiffCodeRenderer
@@ -3668,7 +3889,7 @@ const TerminalTabPanel: React.FC<{
   }, [terminalTabs, activeTabId, splitTabId]);
 
   const handleNewTab = async () => {
-    const tab = await createTerminal(hostId, cwd);
+    const tab = await createTerminal(hostId, cwd, undefined, sessionId);
     if (tab) setActiveTabId(tab.id);
   };
 
@@ -3678,7 +3899,7 @@ const TerminalTabPanel: React.FC<{
       setSplitTabId(other.id);
       return;
     }
-    const created = await createTerminal(hostId, cwd, 'Split');
+    const created = await createTerminal(hostId, cwd, 'Split', sessionId);
     if (created) {
       setSplitTabId(created.id);
     }
@@ -3693,6 +3914,12 @@ const TerminalTabPanel: React.FC<{
     [terminalTabs, splitTabId],
   );
   const sessionTasks: BgTaskItem[] = sessionId ? tasksBySession[sessionId] || [] : [];
+
+  useEffect(() => {
+    if (subMode === 'bglog' && sessionTerminalLog.length === 0) {
+      setSubMode('interactive');
+    }
+  }, [subMode, sessionTerminalLog.length]);
 
   return (
     <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
@@ -3718,15 +3945,17 @@ const TerminalTabPanel: React.FC<{
         >
           后台任务 ({sessionTasks.length})
         </button>
-        <button
-          type="button"
-          onClick={() => setSubMode('bglog')}
-          className={`h-7 px-2 rounded text-[11px] font-mono shrink-0 ${
-            subMode === 'bglog' ? 'g-card-2 g-cyan font-semibold' : 'g-ink-3'
-          }`}
-        >
-          工具日志 ({sessionTerminalLog.length})
-        </button>
+        {sessionTerminalLog.length > 0 && (
+          <button
+            type="button"
+            onClick={() => setSubMode('bglog')}
+            className={`h-7 px-2 rounded text-[11px] font-mono shrink-0 ${
+              subMode === 'bglog' ? 'g-card-2 g-cyan font-semibold' : 'g-ink-3'
+            }`}
+          >
+            工具日志 ({sessionTerminalLog.length})
+          </button>
+        )}
         <div className="flex-1" />
         {subMode === 'interactive' && (
           <button
@@ -3756,7 +3985,7 @@ const TerminalTabPanel: React.FC<{
             <div className="py-10 text-center text-xs g-ink-3">请先选择一个会话查看后台任务与计时器</div>
           ) : sessionTasks.length === 0 ? (
             <div className="py-10 text-center text-xs g-ink-3">
-              当前会话暂无 Agent 后台任务 (run_command) 或定时唤醒 (schedule)
+              当前会话暂无运行中的 DSH 后台任务或定时计划
             </div>
           ) : (
             sessionTasks.map((task) => {
@@ -3787,7 +4016,7 @@ const TerminalTabPanel: React.FC<{
                           style={{ background: 'var(--g-red)' }}
                         >
                           <IconStop className="w-2.5 h-2.5" />
-                          <span>Kill</span>
+                          <span>终止</span>
                         </button>
                       ) : (
                         <span className="text-[10px] g-ink-3 uppercase">{task.status}</span>
@@ -3800,7 +4029,7 @@ const TerminalTabPanel: React.FC<{
                       {task.logTail}
                     </pre>
                   )}
-                  {task.status === 'running' && task.canSendInput !== false && task.kind !== 'timer' && (
+                  {task.status === 'running' && task.canSendInput === true && task.kind !== 'timer' && (
                     <form
                       onSubmit={(e) => {
                         e.preventDefault();
@@ -3815,7 +4044,7 @@ const TerminalTabPanel: React.FC<{
                         type="text"
                         value={taskInputs[task.id] || ''}
                         onChange={(e) => setTaskInputs((p) => ({ ...p, [task.id]: e.target.value }))}
-                        placeholder="send_input 写入任务 stdin..."
+                        placeholder="向后台任务标准输入发送内容..."
                         className="flex-1 h-7 px-2 rounded bg-[var(--g-glass-card)] border g-rule text-[11px] g-ink-1 outline-none"
                       />
                       <button type="submit" className="g-cta h-7 px-2.5 text-[10.5px]">
@@ -3910,7 +4139,6 @@ const ArtifactsFullTab: React.FC<{
   artifactWidth?: 'default' | 'wide' | 'fill';
   pendingArtifactName?: string | null;
   onConsumePendingArtifact?: () => void;
-  onRegisterOpenArtifact: (name: string) => void;
   reviewComments: ReviewComment[];
   onEditComment: (c: ReviewComment, text: string) => void;
   onDeleteComment: (id: string) => void;
@@ -3926,7 +4154,6 @@ const ArtifactsFullTab: React.FC<{
   artifactWidth = 'default',
   pendingArtifactName,
   onConsumePendingArtifact,
-  onRegisterOpenArtifact,
   reviewComments,
   onEditComment,
   onDeleteComment,
@@ -3934,7 +4161,7 @@ const ArtifactsFullTab: React.FC<{
   onProceedPlan,
   onAddComment,
 }) => {
-  const { showToast } = useAppStore();
+  const { showToast, registerOpenAuxTab } = useAppStore();
   const [artifacts, setArtifacts] = useState<ArtifactSummary[]>([]);
   const [loading, setLoading] = useState(true);
   const [selected, setSelected] = useState<ArtifactSummary | null>(null);
@@ -4001,7 +4228,7 @@ const ArtifactsFullTab: React.FC<{
       setDiffMode(false);
       setRawView(false);
       setFocusLine(null);
-      onRegisterOpenArtifact(artKey);
+      registerOpenAuxTab('artifacts', { artifactName: artKey, label: artKey });
 
       const ext = artKey.split('.').pop()?.toLowerCase() || '';
       const isBinaryOnly = [
@@ -4023,6 +4250,7 @@ const ArtifactsFullTab: React.FC<{
         'webm',
         'mov',
         'm4v',
+        ...OFFICE_EXTENSIONS,
       ].includes(ext);
 
       if (isBinaryOnly) {
@@ -4053,7 +4281,7 @@ const ArtifactsFullTab: React.FC<{
         setLoadingContent(false);
       }
     },
-    [sessionId, onRegisterOpenArtifact],
+    [sessionId, registerOpenAuxTab],
   );
 
   // Direct card / tab deep-link auto-open (WB-ART-02)
@@ -4115,21 +4343,28 @@ const ArtifactsFullTab: React.FC<{
       selected.requestFeedback ??
       loadedMeta?.requestFeedback ??
       selected.metadata?.requestFeedback ??
-      (selected.kind === 'plan' || /plan/i.test(artKey));
+      (selected.kind === 'plan' ||
+        artKey === '__plan__.md' ||
+        /(^|\/)plan\.md$/i.test(artKey));
 
     const isImage = ['png', 'jpg', 'jpeg', 'webp', 'gif', 'avif', 'svg', 'bmp'].includes(ext);
     const isAudio = ['mp3', 'wav', 'ogg', 'm4a', 'aac', 'flac'].includes(ext);
     const isVideo = ['mp4', 'webm', 'mov', 'm4v'].includes(ext);
     const isPdf = ext === 'pdf';
+    const isOffice = OFFICE_EXTENSIONS.includes(ext);
     const isHtml = ext === 'html' || ext === 'htm';
     const isCsv = ext === 'csv';
     const isJson = ext === 'json';
     const isMermaid = ext === 'mmd' || ext === 'mermaid' || selected.kind === 'mermaid';
     const isMd = ext === 'md' || ext === 'markdown' || selected.kind === 'plan' || selected.kind === 'walkthrough';
     const isTxt = ext === 'txt';
-    const isBinaryMedia = isImage || isAudio || isVideo || isPdf;
+    const isBinaryMedia = isImage || isAudio || isVideo || isPdf || isOffice;
 
     const rawUrl = api.getArtifactRawUrl(sessionId, artKey, mediaTicket || undefined);
+    const officeRenderUrl =
+      isOffice && sessionId
+        ? api.getOfficeRenderUrl(sessionId, artKey, mediaTicket || undefined)
+        : null;
     const artComments = reviewComments.filter((c) => c.targetType === 'artifact' && c.path === artKey);
     const artCommentsByLine = new Map<number, ReviewComment[]>();
     const topLevelArtComments: ReviewComment[] = [];
@@ -4512,6 +4747,46 @@ const ArtifactsFullTab: React.FC<{
                 src={rawUrl}
                 className="w-full max-h-[65dvh] r-sm border g-rule bg-black"
               />
+            ) : isOffice ? (
+              <div className="space-y-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-[11px] font-mono g-ink-3">
+                    {officeRenderUrl
+                      ? 'OfficeKit 渲染预览'
+                      : '当前会话不可用 OfficeKit 预览，请下载原文件查看'}
+                  </span>
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => void openExternalUrl(rawUrl)}
+                      className="g-card h-7 px-2.5 r-xs text-[11px] font-mono g-cyan flex items-center gap-1"
+                    >
+                      <IconDownload className="w-3 h-3" />
+                      <span>下载原文件</span>
+                    </button>
+                    {officeRenderUrl && (
+                      <button
+                        type="button"
+                        onClick={() => void openExternalUrl(officeRenderUrl)}
+                        className="g-card h-7 px-2.5 r-xs text-[11px] font-mono g-ink-2"
+                      >
+                        新窗口打开
+                      </button>
+                    )}
+                  </div>
+                </div>
+                {officeRenderUrl ? (
+                  <iframe
+                    title={artKey}
+                    src={officeRenderUrl}
+                    className="w-full h-[62dvh] border g-rule rounded bg-white"
+                  />
+                ) : (
+                  <div className="py-10 text-center text-xs g-ink-3">
+                    请选择一个会话后通过 OfficeKit 渲染该 Office 文档，或直接下载查看
+                  </div>
+                )}
+              </div>
             ) : isPdf ? (
               <div className="space-y-2">
                 <div className="flex justify-end">
@@ -4648,7 +4923,11 @@ const ArtifactsFullTab: React.FC<{
           {visibleArtifacts.map((art) => {
             const artKey = art.relPath || art.name;
             const summaryText = art.summary || art.metadata?.summary;
-            const needsFeedback = Boolean(art.requestFeedback ?? art.metadata?.requestFeedback);
+            const needsFeedback =
+              Boolean(art.requestFeedback ?? art.metadata?.requestFeedback) ||
+              art.kind === 'plan' ||
+              artKey === '__plan__.md' ||
+              /(^|\/)plan\.md$/i.test(artKey);
             const commentCount = reviewComments.filter(
               (c) => c.targetType === 'artifact' && c.path === artKey,
             ).length;
@@ -4706,7 +4985,7 @@ const ArtifactsFullTab: React.FC<{
 };
 
 /* =========================================================================
-   Tab 5: Web Preview (Loopback Reverse Proxy + Port Chips) + Agent Browser Live Takeover + Host Desktop
+   Tab 5: Web Preview (Loopback Reverse Proxy + Port Chips) + Host Browser Preview
    ========================================================================= */
 
 interface DetectedPortItem {
@@ -4750,7 +5029,7 @@ const WebPreviewTab: React.FC<{
   const [previewTicket, setPreviewTicket] = useState<string | null>(null);
   const [detectedPorts, setDetectedPorts] = useState<DetectedPortItem[]>([]);
 
-  // Live Agent Browser CDP / Screenshot Stream (WB-PREV-02)
+  // Host browser live stream / takeover (WB-PREV-02)
   const [browserUrl, setBrowserUrl] = useState(initialUrl || 'http://localhost:3000');
   const [browserFrame, setBrowserFrame] = useState<{
     src: string;
@@ -4773,6 +5052,7 @@ const WebPreviewTab: React.FC<{
     sendAction: (action: Record<string, unknown>) => void;
     close: () => void;
   } | null>(null);
+  const browserEpochRef = useRef(0);
 
   useEffect(() => {
     if (token) {
@@ -4787,13 +5067,13 @@ const WebPreviewTab: React.FC<{
     }
   }, [initialUrl]);
 
-  // Auto-detect listening host dev ports (`GET /api/hosts/:id/ports`)
+  // Auto-detect listening host dev ports (`GET /api/hosts/:id/dev-ports`)
   const fetchListeningPorts = useCallback(async () => {
     try {
       const base = api.getServerUrl();
       const headers: Record<string, string> = {};
       if (api.getToken()) headers.Authorization = `Bearer ${api.getToken()}`;
-      const res = await fetch(`${base}/api/hosts/${encodeURIComponent(hostId)}/ports`, { headers });
+      const res = await fetch(`${base}/api/hosts/${encodeURIComponent(hostId)}/dev-ports`, { headers });
       if (!res.ok) return;
       const data = (await res.json()) as {
         ports?: Array<number | DetectedPortItem>;
@@ -4814,9 +5094,13 @@ const WebPreviewTab: React.FC<{
   // Connect live /ws/browser-preview bound to active sessionId when in 'browser' mode
   const connectBrowserStream = useCallback(
     async (targetUrl: string) => {
+      const epoch = ++browserEpochRef.current;
       browserWsRef.current?.close();
+      browserWsRef.current = null;
       setBrowserStatus('connecting');
       const wsTicket = await api.ensureShortLivedTicket('ws');
+      // Cancelled (unmount / mode switch / newer connection) while awaiting the ticket.
+      if (epoch !== browserEpochRef.current) return;
       const wsUrl = buildBrowserPreviewWsUrl(
         { serverUrl, token },
         {
@@ -4832,7 +5116,7 @@ const WebPreviewTab: React.FC<{
       try {
         ws = new WebSocket(wsUrl);
       } catch {
-        setBrowserStatus('error');
+        if (epoch === browserEpochRef.current) setBrowserStatus('error');
         return;
       }
 
@@ -4853,6 +5137,10 @@ const WebPreviewTab: React.FC<{
           }
         },
       };
+      if (epoch !== browserEpochRef.current) {
+        handle.close();
+        return;
+      }
       browserWsRef.current = handle;
 
       ws.onopen = () => {
@@ -4889,7 +5177,7 @@ const WebPreviewTab: React.FC<{
               { level: String(msg.level || 'log'), text: String(msg.text || '') },
             ]);
           } else if (msg.type === 'error') {
-            showToast(String(msg.message || 'Browser preview error'), 'warning');
+            showToast(String(msg.message || '浏览器预览错误'), 'warning');
           }
         } catch {
           // ignore malformed frames
@@ -4912,12 +5200,15 @@ const WebPreviewTab: React.FC<{
 
   useEffect(() => {
     if (previewMode !== 'browser') {
+      browserEpochRef.current += 1;
       browserWsRef.current?.close();
       browserWsRef.current = null;
+      setBrowserStatus('closed');
       return;
     }
     void connectBrowserStream(browserUrl);
     return () => {
+      browserEpochRef.current += 1;
       browserWsRef.current?.close();
       browserWsRef.current = null;
     };
@@ -4947,7 +5238,7 @@ const WebPreviewTab: React.FC<{
 
   return (
     <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
-      {/* Sub-mode Switcher: Dev Server/Web | Agent Browser | Host Desktop | A2UI Docked Surfaces */}
+      {/* Sub-mode Switcher: Dev Server/Web | Host Browser Preview | A2UI Docked Surfaces */}
       <div className="px-2.5 py-1.5 border-b g-rule flex items-center gap-1 overflow-x-auto no-scrollbar shrink-0">
         <button
           type="button"
@@ -4971,7 +5262,7 @@ const WebPreviewTab: React.FC<{
             !activeDockedCard && previewMode === 'browser' ? 'g-card-2 g-cyan font-semibold' : 'g-ink-3'
           }`}
         >
-          Agent Browser
+          浏览器预览
         </button>
 
         {dockedSurfaces.map((surf) => {
@@ -5007,7 +5298,7 @@ const WebPreviewTab: React.FC<{
           />
         </div>
       ) : previewMode === 'browser' ? (
-        /* Mode B: Live Agent Browser CDP / Screenshot Stream & Remote Take-Control (WB-PREV-02) */
+        /* Mode B: Host Browser Live Stream & Remote Take-Control (WB-PREV-02) */
         <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
           <div className="px-2.5 py-1.5 border-b g-rule space-y-1.5 shrink-0">
             <form
@@ -5048,11 +5339,11 @@ const WebPreviewTab: React.FC<{
                 type="text"
                 value={browserUrl}
                 onChange={(e) => setBrowserUrl(e.target.value)}
-                placeholder="Agent Browser URL..."
+                placeholder="目标页面 URL..."
                 className="flex-1 h-7 px-2 rounded bg-[var(--g-glass-card)] border g-rule text-[11.5px] font-mono g-ink-1 outline-none"
               />
               <button type="submit" className="g-cta h-7 px-2.5 text-[11px]">
-                Go
+                前往
               </button>
             </form>
 
@@ -5071,14 +5362,14 @@ const WebPreviewTab: React.FC<{
                       : 'g-card border-[var(--g-rule)] g-ink-2'
                   }`}
                 >
-                  {takeControl ? '接管中 (点击画面交互)' : 'Take Control 远程接管'}
+                  {takeControl ? '接管中 (点击画面交互)' : '接管交互'}
                 </button>
                 <button
                   type="button"
                   onClick={() => browserWsRef.current?.sendAction({ type: 'stop' })}
                   className="g-card h-6 px-2 r-xs text-rose-400"
                 >
-                  Stop
+                  停止
                 </button>
                 <button
                   type="button"
@@ -5088,7 +5379,18 @@ const WebPreviewTab: React.FC<{
                   Console ({browserConsole.length})
                 </button>
               </div>
-              <span className="g-ink-4">{browserStatus}</span>
+              <span
+                className="g-ink-4"
+                style={
+                  browserStatus === 'error' || browserStatus === 'closed'
+                    ? { color: 'var(--g-red)' }
+                    : browserStatus === 'connected'
+                      ? { color: 'var(--g-green)' }
+                      : undefined
+                }
+              >
+                {BROWSER_STATUS_LABEL[browserStatus]}
+              </span>
             </div>
           </div>
 
@@ -5096,7 +5398,7 @@ const WebPreviewTab: React.FC<{
             {browserFrame ? (
               <img
                 src={browserFrame.src}
-                alt="Live Agent Browser Screencast"
+                alt="浏览器实时画面"
                 onClick={(e) => {
                   if (!takeControl || !browserWsRef.current) return;
                   const rect = e.currentTarget.getBoundingClientRect();
@@ -5127,7 +5429,7 @@ const WebPreviewTab: React.FC<{
             ) : recentBrowserScreenshots.length > 0 ? (
               <div className="w-full space-y-2">
                 <div className="text-[11px] font-mono g-ink-3 text-center">
-                  最近 Browser Subagent 帧快照 ({recentBrowserScreenshots.length})
+                  最近浏览器画面快照 ({recentBrowserScreenshots.length})
                 </div>
                 <div className="grid grid-cols-1 gap-2">
                   {recentBrowserScreenshots
@@ -5147,7 +5449,7 @@ const WebPreviewTab: React.FC<{
               <div className="text-center space-y-2 p-4">
                 <IconGlobe className="w-7 h-7 g-ink-4 mx-auto" />
                 <div className="text-xs font-mono g-ink-3">
-                  等待主机 Chrome / Playwright CDP 画面流或 brain 实时截图...
+                  等待主机浏览器画面流...
                 </div>
                 <button
                   type="button"
@@ -5221,7 +5523,7 @@ const WebPreviewTab: React.FC<{
                 onClick={() => void openExternalUrl(rewrittenPreview.url)}
                 className="g-card h-8 px-2.5 r-xs text-[11px] font-mono g-cyan shrink-0"
               >
-                Open Externally
+                外部打开
               </button>
             )}
           </form>
@@ -5255,7 +5557,7 @@ const WebPreviewTab: React.FC<{
           <div className="px-3 py-1 border-b g-rule text-[10.5px] g-ink-3 flex items-center justify-between gap-2 shrink-0">
             <span className="truncate">
               {rewrittenPreview.proxied
-                ? `已自动通过主机 ${hostId} 反向代理端口 :${rewrittenPreview.port} (支持移动端与 HTTPS)`
+                ? `已自动通过主机 ${hostId} 反向代理端口 :${rewrittenPreview.port} (支持移动端与 HTTPS) · 代理预览运行在受限沙箱中 (脚本/表单/弹窗，无同源权限)`
                 : '提示: 输入 localhost:<port> 将自动代理到目标主机开发服'}
             </span>
             {rewrittenPreview.url && (

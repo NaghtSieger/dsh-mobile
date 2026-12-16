@@ -149,15 +149,27 @@ export class DshApiClient {
 
   getPreviewProxyUrl(hostId: string, port: number, subPath = '/', ticket?: string): string {
     const cleanSub = subPath.startsWith('/') ? subPath : `/${subPath}`;
-    const qs = new URLSearchParams();
-    if (ticket) qs.set('ticket', ticket);
-    else if (this.cachedMediaTicket && Date.now() < this.cachedMediaTicket.expiresAtMs - 10_000) {
-      qs.set('ticket', this.cachedMediaTicket.ticket);
-    } else if (this.token) {
-      qs.set('token', this.token);
+    // Parse subPath so existing query params and #hash survive (never append `?ticket=` blindly).
+    let parsed: URL;
+    try {
+      parsed = new URL(cleanSub, 'http://local');
+    } catch {
+      parsed = new URL('/', 'http://local');
     }
-    const suffix = qs.toString() ? `?${qs.toString()}` : '';
-    return this.url(`/api/preview-proxy/${encodeURIComponent(hostId)}/${Math.floor(port)}${cleanSub}${suffix}`);
+    const authTicket =
+      ticket ||
+      (this.cachedMediaTicket && Date.now() < this.cachedMediaTicket.expiresAtMs - 10_000
+        ? this.cachedMediaTicket.ticket
+        : undefined);
+    if (authTicket) {
+      parsed.searchParams.delete('token');
+      parsed.searchParams.set('ticket', authTicket);
+    } else if (this.token && !parsed.searchParams.has('ticket') && !parsed.searchParams.has('token')) {
+      parsed.searchParams.set('token', this.token);
+    }
+    return this.url(
+      `/api/preview-proxy/${encodeURIComponent(hostId)}/${Math.floor(port)}${parsed.pathname}${parsed.search}${parsed.hash}`,
+    );
   }
 
   getOfficeRenderUrl(sessionId: string, filePath: string, ticket?: string): string {
@@ -241,7 +253,7 @@ export class DshApiClient {
       path.startsWith('/api/') &&
       (contentType.includes('text/html') || (typeof json === 'string' && /^\s*<!doctype|^\s*<html/i.test(json)))
     ) {
-      throw new ApiError('服务端地址未配置或未指向 DSH Mobile 后端', 404);
+      throw new ApiError('服务端地址未配置或未指向 ENDLINK 服务端', 404);
     }
 
     return json as T;
@@ -595,16 +607,34 @@ export class DshApiClient {
     id: string,
     offset = 0,
     limit = 50,
-    opts?: { beforeStepIndex?: number; resolveFull?: boolean },
-  ): Promise<{ messages: ChatMessage[]; total: number; hasMore: boolean }> {
+    opts?: { beforeSeq?: number; beforeStepIndex?: number; resolveFull?: boolean; maxMessages?: number },
+  ): Promise<{ messages: ChatMessage[]; total: number; hasMore: boolean; nextBeforeSeq?: number }> {
     const qs = new URLSearchParams({ offset: String(offset), limit: String(limit) });
+    if (typeof opts?.beforeSeq === 'number' && Number.isFinite(opts.beforeSeq)) {
+      qs.set('beforeSeq', String(Math.floor(opts.beforeSeq)));
+    }
+    if (typeof opts?.maxMessages === 'number' && Number.isFinite(opts.maxMessages)) {
+      qs.set('maxMessages', String(Math.floor(opts.maxMessages)));
+    }
     if (typeof opts?.beforeStepIndex === 'number') {
       qs.set('beforeStepIndex', String(opts.beforeStepIndex));
     }
     if (opts?.resolveFull) {
       qs.set('resolveFull', '1');
     }
-    return this.request(`/api/sessions/${encodeURIComponent(id)}/messages?${qs.toString()}`);
+    const res = await this.request<{
+      messages?: ChatMessage[];
+      total?: number;
+      hasMore?: boolean;
+      nextBeforeSeq?: number;
+    }>(`/api/sessions/${encodeURIComponent(id)}/messages?${qs.toString()}`);
+    const messages = Array.isArray(res.messages) ? res.messages : [];
+    return {
+      messages,
+      total: typeof res.total === 'number' ? res.total : messages.length,
+      hasMore: Boolean(res.hasMore),
+      ...(typeof res.nextBeforeSeq === 'number' ? { nextBeforeSeq: res.nextBeforeSeq } : {}),
+    };
   }
 
   async getFullTranscriptStep(
@@ -778,8 +808,11 @@ export class DshApiClient {
       surfaceId?: string;
       action?: string;
       context?: Record<string, unknown>;
+      sourceComponentId?: string;
       dataModels?: Record<string, unknown>;
       skipped?: boolean;
+      userMessage?: string;
+      token?: string;
       promptText?: string;
     },
   ): Promise<{ ok: boolean }> {
@@ -989,9 +1022,19 @@ export class DshApiClient {
     return res.revisions || [];
   }
 
-  async listWorkspaceFiles(hostId: string, workspace: string, q = ''): Promise<MentionItem[]> {
+  async listWorkspaceFiles(
+    hostId: string,
+    workspace: string,
+    q = '',
+    limit?: number,
+    sessionId?: string,
+  ): Promise<MentionItem[]> {
     const qs = new URLSearchParams({ hostId, workspace });
     if (q) qs.set('q', q);
+    if (typeof limit === 'number' && Number.isFinite(limit)) {
+      qs.set('limit', String(Math.max(1, Math.floor(limit))));
+    }
+    if (sessionId) qs.set('sessionId', sessionId);
     const res = await this.request<{ items?: MentionItem[] }>(`/api/workspace/files?${qs.toString()}`);
     return res.items || [];
   }
@@ -1085,8 +1128,13 @@ export class DshApiClient {
     workspace: string,
     q: string,
     limit = 50,
+    opts?: { regex?: boolean; caseSensitive?: boolean; wholeWord?: boolean; glob?: string },
   ): Promise<{ matches: CodeSearchMatch[]; truncated: boolean }> {
     const qs = new URLSearchParams({ hostId, workspace, q, limit: String(limit) });
+    if (opts?.regex) qs.set('regex', '1');
+    if (opts?.caseSensitive) qs.set('caseSensitive', '1');
+    if (opts?.wholeWord) qs.set('wholeWord', '1');
+    if (opts?.glob && opts.glob.trim()) qs.set('glob', opts.glob.trim());
     return this.request(`/api/workspace/search?${qs.toString()}`);
   }
 
@@ -1636,10 +1684,24 @@ export class DshApiClient {
     kind: 'skills' | 'rules' | 'workflows' | 'agents',
     body: { path?: string; name?: string; scope?: 'global' | 'workspace'; workspace?: string },
   ): { name: string; scope: 'global' | 'workspace' } {
-    const p = body.path || '';
-    const scope: 'global' | 'workspace' =
-      body.scope ||
-      (p.includes('/.agent/') ? 'workspace' : body.workspace && !p.includes('/.gemini/') ? 'workspace' : 'global');
+    const p = (body.path || '').replace(/\\/g, '/');
+    const wsRoot = (body.workspace || '').replace(/\\/g, '/').replace(/\/+$/, '');
+    const isTildeHome = /^~(?:\/|$)/.test(p);
+    const isUnderWorkspace = Boolean(wsRoot && wsRoot !== '~' && (p === wsRoot || p.startsWith(`${wsRoot}/`)));
+    const isDshHomePath = p.includes('/.dsh/') || p.startsWith('.dsh/');
+    const isAgentsWorkspacePath = p.includes('/.agents/') || p.includes('/.agent/');
+    const inferred: 'global' | 'workspace' = isTildeHome
+      ? 'global'
+      : isUnderWorkspace
+        ? 'workspace'
+        : isDshHomePath
+          ? 'global'
+          : isAgentsWorkspacePath
+            ? 'workspace'
+            : body.workspace
+              ? 'workspace'
+              : 'global';
+    const scope: 'global' | 'workspace' = body.scope || inferred;
     if (body.name && body.name.trim()) {
       return { name: body.name.trim(), scope };
     }
@@ -1944,15 +2006,37 @@ export class DshApiClient {
   }
 
   async updateAutomation(id: string, patch: Partial<AutomationTrigger>): Promise<AutomationTrigger> {
-    const res = await this.request<{ trigger: AutomationTrigger }>(`/api/automations/${encodeURIComponent(id)}`, {
+    const res = await this.request<
+      { trigger?: AutomationTrigger; ok?: boolean; result?: unknown; error?: string } & Partial<AutomationTrigger>
+    >(`/api/automations/${encodeURIComponent(id)}`, {
       method: 'PATCH',
       body: JSON.stringify(patch),
     });
-    return res.trigger;
+    if (res.trigger && typeof res.trigger === 'object') return res.trigger;
+    if (res.ok === false) {
+      throw new ApiError(
+        typeof res.error === 'string' && res.error ? res.error : '更新任务失败',
+        400,
+        res,
+      );
+    }
+    if (res.result && typeof res.result === 'object') {
+      const result = res.result as Record<string, unknown>;
+      const nested =
+        result.trigger && typeof result.trigger === 'object'
+          ? (result.trigger as Partial<AutomationTrigger>)
+          : result.schedule && typeof result.schedule === 'object'
+            ? (result.schedule as Partial<AutomationTrigger>)
+            : (result as Partial<AutomationTrigger>);
+      return { id, ...patch, ...nested } as AutomationTrigger;
+    }
+    if (typeof res.id === 'string') return res as AutomationTrigger;
+    return { id, ...patch } as AutomationTrigger;
   }
 
-  async deleteAutomation(id: string): Promise<void> {
-    await this.request(`/api/automations/${encodeURIComponent(id)}`, { method: 'DELETE' });
+  async deleteAutomation(id: string, hostId?: string): Promise<void> {
+    const qs = hostId ? `?hostId=${encodeURIComponent(hostId)}` : '';
+    await this.request(`/api/automations/${encodeURIComponent(id)}${qs}`, { method: 'DELETE' });
   }
 
   async runAutomation(id: string): Promise<AutomationTrigger> {
@@ -2100,6 +2184,50 @@ export class DshApiClient {
 
   async getPairInfo(): Promise<PairInfo> {
     return this.request<PairInfo>('/api/pair/info');
+  }
+
+  // ==================== MEME CATALOG (dsh-meme) ====================
+  async getMemeCatalog(): Promise<
+    Array<{ path: string; caption?: string; keywords?: string; tag?: string; url?: string }>
+  > {
+    const requestCatalog = (path: string) =>
+      this.request<{
+        ok?: boolean;
+        memes?: Array<{
+          path?: unknown;
+          file_name?: unknown;
+          caption?: unknown;
+          keywords?: unknown;
+          tag?: unknown;
+          url?: unknown;
+        }>;
+      } | Array<Record<string, unknown>>>(path);
+    let res: unknown;
+    try {
+      res = await requestCatalog('/dsh-memes-api?packId=all');
+    } catch {
+      res = await requestCatalog('/dsh-memes-api');
+    }
+    const rows = Array.isArray(res)
+      ? (res as Array<Record<string, unknown>>)
+      : res && typeof res === 'object' && Array.isArray((res as { memes?: unknown }).memes)
+        ? ((res as { memes: Array<Record<string, unknown>> }).memes)
+        : [];
+    const items: Array<{ path: string; caption?: string; keywords?: string; tag?: string; url?: string }> = [];
+    for (const row of rows) {
+      if (!row || typeof row !== 'object') continue;
+      const rawPath = typeof row.path === 'string' ? row.path : typeof row.file_name === 'string' ? row.file_name : '';
+      const url = typeof row.url === 'string' ? row.url : undefined;
+      if (!rawPath && !url) continue;
+      items.push({
+        path: rawPath,
+        ...(typeof row.caption === 'string' ? { caption: row.caption } : {}),
+        ...(typeof row.keywords === 'string' ? { keywords: row.keywords } : {}),
+        ...(typeof row.tag === 'string' ? { tag: row.tag } : {}),
+        ...(url ? { url } : {}),
+      });
+    }
+    return items;
   }
 }
 

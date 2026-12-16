@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { api } from '../api';
 import { useAppStore } from '../store';
+import type { ThemeSettingMode } from '../types';
 import { fuzzyFilterCommandPalette, type CommandPaletteItem, workspaceBaseName } from '../utils';
 import { IconAt, IconClose, IconCommand, IconSearch } from './Icons';
 
@@ -10,18 +11,31 @@ interface PaletteEntry extends CommandPaletteItem {
   secondaryLabel?: string;
 }
 
-const SETTING_SEARCH_ROWS: Array<{ id: string; title: string; keywords: string }> = [
-  { id: 'set-exec', title: '设置: 命令自动放行与沙箱策略 (Execution Policy & Sandbox)', keywords: 'sandbox always-proceed request-review strict eager turbo' },
-  { id: 'set-grants', title: '设置: 权限授权规则构建器 (/permissions Grants)', keywords: 'permissions allow ask deny command read_file write_file mcp' },
-  { id: 'set-internet', title: '设置: 互联网访问与域名白名单 (Internet Policy)', keywords: 'internet browser domain allowlist allow ask deny' },
-  { id: 'set-artifact', title: '设置: 制品评审策略 (Artifact Review Policy)', keywords: 'artifact review manual auto proceed' },
-  { id: 'set-orch', title: '设置: Orchestrator 双模型编排 (Planner / Executor)', keywords: 'orchestrator planner executor effort max xhigh' },
-  { id: 'set-verb', title: '设置: 步骤详尽度与思考展示 (Verbosity & Show Thinking)', keywords: 'verbosity low medium high thinking trace' },
-  { id: 'set-vim', title: '设置: 编辑器键盘模式 (Default / Vim)', keywords: 'vim editor keybindings mode' },
-  { id: 'set-compact', title: '设置: 自动上下文压缩阈值 (Auto-Compaction Threshold)', keywords: 'compact threshold context tokens' },
-  { id: 'set-credits', title: '设置: AI Credits 额度开关与遥测 (Use AI Credits & Telemetry)', keywords: 'ai credits prompt flow wallet telemetry' },
-  { id: 'set-desktop', title: '设置: 宿主机桌面与 Computer Use 安全控制 (TCC / Kill Switch / Cookies)', keywords: 'computer use kill switch tcc screen recording chrome cookie' },
-  { id: 'set-quota', title: '设置: 订阅额度倒计时、版本更新日志与存储清理 (Quota & Changelog)', keywords: 'quota usage reset burn changelog update clean compact dry-run' },
+const THEME_LABELS: Record<string, string> = {
+  'dsh-dark': 'DSH 官方暗',
+  'dsh-light': 'DSH 官方亮',
+  system: '自适应 (Adaptive)',
+  terminal: 'ENDLINK 终端暗',
+  archive: 'ENDLINK 档案亮',
+};
+
+const SETTING_SEARCH_ROWS: Array<{
+  id: string;
+  title: string;
+  keywords: string;
+  category: 'general' | 'appearance' | 'models' | 'permissions' | 'desktop' | 'notifications' | 'account';
+  query: string;
+}> = [
+  { id: 'set-exec', title: '设置: 命令自动放行与沙箱策略 (Execution Policy & Sandbox)', keywords: 'sandbox always-proceed request-review strict', category: 'permissions', query: 'sandbox' },
+  { id: 'set-grants', title: '设置: 权限授权规则构建器 (/permissions Grants)', keywords: 'permissions allow ask deny command read_file write_file mcp', category: 'permissions', query: 'permissions' },
+  { id: 'set-internet', title: '设置: 互联网访问与域名白名单 (Internet Policy)', keywords: 'internet browser domain allowlist allow ask deny', category: 'permissions', query: 'internet' },
+  { id: 'set-artifact', title: '设置: 制品评审策略 (Artifact Review Policy)', keywords: 'artifact review manual auto proceed', category: 'permissions', query: 'artifact' },
+  { id: 'set-presets', title: '设置: DSH Agent 预设与权限预设 (Agent & Permission Presets)', keywords: 'preset agent permission models', category: 'models', query: 'preset' },
+  { id: 'set-verb', title: '设置: 步骤详尽度与思考展示 (Verbosity & Show Thinking)', keywords: 'verbosity low medium high thinking trace', category: 'appearance', query: 'verbosity' },
+  { id: 'set-vim', title: '设置: 编辑器键盘模式 (Default / Vim)', keywords: 'vim editor keybindings mode', category: 'general', query: 'vim' },
+  { id: 'set-compact', title: '设置: 自动上下文压缩阈值 (Auto-Compaction Threshold)', keywords: 'compact threshold context tokens', category: 'general', query: 'compact' },
+  { id: 'set-host', title: '设置: DSH 宿主配置、Provider 与凭据库 (Settings & Credentials)', keywords: 'settings namespace provider credentials api key', category: 'desktop', query: 'dsh' },
+  { id: 'set-quota', title: '设置: 账号余额、配额窗口、版本日志与存储清理 (Account & Quota)', keywords: 'quota account usage balance reset burn changelog update clean compact dry-run', category: 'account', query: '账号' },
 ];
 
 export const CommandPalette: React.FC = () => {
@@ -46,6 +60,7 @@ export const CommandPalette: React.FC = () => {
     exportSession,
     probeHosts,
     markAllRead,
+    requestSettingsFocus,
     showToast,
   } = useAppStore();
 
@@ -180,7 +195,7 @@ export const CommandPalette: React.FC = () => {
         id: 'act-automations',
         kind: 'action',
         title: '打开定时自动化任务 (/automation)',
-        subtitle: 'Scheduled Automations & sidecar.json',
+        subtitle: 'Scheduled Automations · DSH 定时任务',
         onSelect: () => {
           setOverlay(null);
           setPluginsTab('automations');
@@ -190,8 +205,8 @@ export const CommandPalette: React.FC = () => {
       {
         id: 'act-hosts',
         kind: 'action',
-        title: '管理远程 SSH 主机与 Remote Control 服务',
-        subtitle: 'Hosts · ~/.ssh/config · agy remote-control',
+        title: '管理 DSH 主机与远程节点接入',
+        subtitle: 'Hosts · ~/.ssh/config · DSH 远程配对',
         onSelect: () => setOverlay('hosts'),
       },
       {
@@ -280,18 +295,19 @@ export const CommandPalette: React.FC = () => {
     }
 
     // All 5 Theme options + Settings rows (ECO-SET-03, ECO-PAL-01)
-    const themeOptions: Array<[typeof prefs.theme, string, string]> = [
-      ['dsh-dark', '切换主题: DSH 官方暗 (Official DSH Dark)', 'theme appearance dsh-dark dark'],
-      ['dsh-light', '切换主题: DSH 官方亮 (Official DSH Light)', 'theme appearance dsh-light light'],
-      ['system', '切换主题: 跟随系统 Adaptive (System Auto)', 'theme appearance adaptive system auto'],
-      ['terminal', '切换主题: PRTS 终端暗 (Terminal Dark)', 'theme appearance prts terminal dark'],
-      ['archive', '切换主题: 莱茵档案亮 (Rhine Archive Light)', 'theme appearance rhine archive light'],
+    const currentTheme: ThemeSettingMode = prefs.theme ?? 'terminal';
+    const themeOptions: Array<[ThemeSettingMode, string, string]> = [
+      ['dsh-dark', `切换主题: ${THEME_LABELS['dsh-dark']}`, 'theme appearance dsh-dark dark'],
+      ['dsh-light', `切换主题: ${THEME_LABELS['dsh-light']}`, 'theme appearance dsh-light light'],
+      ['system', `切换主题: ${THEME_LABELS.system}`, 'theme appearance adaptive system auto'],
+      ['terminal', `切换主题: ${THEME_LABELS.terminal}`, 'theme appearance endlink terminal dark'],
+      ['archive', `切换主题: ${THEME_LABELS.archive}`, 'theme appearance endlink archive light'],
     ];
     for (const [mode, label, kw] of themeOptions) {
       list.push({
         id: `theme-${mode}`,
         kind: 'setting',
-        title: `${label}${prefs.theme === mode ? ' · 当前' : ''}`,
+        title: `${label}${currentTheme === mode ? ' · 当前' : ''}`,
         subtitle: kw,
         onSelect: () => {
           setTheme(mode);
@@ -306,9 +322,10 @@ export const CommandPalette: React.FC = () => {
         id: 'act-settings',
         kind: 'setting',
         title: '打开系统设置 (Settings)',
-        subtitle: '⌘, · 权限、模型、主题、Computer Use 与额度诊断',
+        subtitle: '⌘, · 权限、模型、主题与账号额度',
         onSelect: () => {
           setOverlay(null);
+          requestSettingsFocus('');
           setScreen('settings');
         },
       },
@@ -328,11 +345,7 @@ export const CommandPalette: React.FC = () => {
         title: row.title,
         subtitle: row.keywords,
         onSelect: () => {
-          try {
-            sessionStorage.setItem('agy_settings_focus_query', row.keywords.split(' ')[0] || '');
-          } catch {
-            // ignore
-          }
+          requestSettingsFocus(row.query);
           setOverlay(null);
           setScreen('settings');
         },
@@ -431,10 +444,16 @@ export const CommandPalette: React.FC = () => {
     exportSession,
     probeHosts,
     markAllRead,
+    requestSettingsFocus,
     showToast,
   ]);
 
   const filtered = useMemo(() => fuzzyFilterCommandPalette(entries, query).slice(0, 60), [entries, query]);
+
+  // Clamp selection whenever the filtered list shrinks (e.g. query typed or data refresh)
+  useEffect(() => {
+    setSelectedIdx((prev) => Math.min(prev, Math.max(0, filtered.length - 1)));
+  }, [filtered.length]);
 
   return (
     <div
@@ -461,7 +480,7 @@ export const CommandPalette: React.FC = () => {
             onKeyDown={(e) => {
               if (e.key === 'ArrowDown') {
                 e.preventDefault();
-                setSelectedIdx((i) => Math.min(filtered.length - 1, i + 1));
+                setSelectedIdx((i) => Math.min(Math.max(0, filtered.length - 1), i + 1));
               } else if (e.key === 'ArrowUp') {
                 e.preventDefault();
                 setSelectedIdx((i) => Math.max(0, i - 1));

@@ -54,11 +54,7 @@ export function playAgentChime(
 ): void {
   const ctx = getAudioContext();
   if (!ctx || volume <= 0) return;
-  if (ctx.state === 'suspended') {
-    void ctx.resume().catch(() => undefined);
-  }
   const vol = Math.max(0.02, Math.min(1, volume)) * 0.22;
-  const now = ctx.currentTime;
 
   const notes: Array<{ freq: number; delay: number; dur: number; type: OscillatorType }> =
     kind === 'approval'
@@ -81,21 +77,38 @@ export function playAgentChime(
               { freq: 880, delay: 0.09, dur: 0.16, type: 'sine' },
             ];
 
-  for (const n of notes) {
-    try {
-      const osc = ctx.createOscillator();
-      const gain = ctx.createGain();
-      osc.type = n.type;
-      osc.frequency.setValueAtTime(n.freq, now + n.delay);
-      gain.gain.setValueAtTime(0.0001, now + n.delay);
-      gain.gain.exponentialRampToValueAtTime(vol, now + n.delay + 0.015);
-      gain.gain.exponentialRampToValueAtTime(0.0001, now + n.delay + n.dur);
-      osc.connect(gain);
-      gain.connect(ctx.destination);
-      osc.start(now + n.delay);
-      osc.stop(now + n.delay + n.dur + 0.02);
-    } catch {
-      // ignore audio node errors
+  const schedule = () => {
+    // Read currentTime after resume() resolves so the first iOS Safari chime is scheduled on a running context.
+    const now = ctx.currentTime;
+    for (const n of notes) {
+      try {
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.type = n.type;
+        osc.frequency.setValueAtTime(n.freq, now + n.delay);
+        gain.gain.setValueAtTime(0.0001, now + n.delay);
+        gain.gain.exponentialRampToValueAtTime(vol, now + n.delay + 0.015);
+        gain.gain.exponentialRampToValueAtTime(0.0001, now + n.delay + n.dur);
+        osc.connect(gain);
+        gain.connect(ctx.destination);
+        osc.start(now + n.delay);
+        osc.stop(now + n.delay + n.dur + 0.02);
+      } catch {
+        // ignore audio node errors
+      }
     }
+  };
+
+  if (ctx.state === 'suspended') {
+    void ctx
+      .resume()
+      .then(() => {
+        unlocked = true;
+        schedule();
+      })
+      .catch(() => undefined);
+  } else {
+    unlocked = true;
+    schedule();
   }
 }

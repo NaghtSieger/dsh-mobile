@@ -262,8 +262,11 @@ export class McpAppBridge {
       if (`${server.pluginDir}:${server.name}` === req) return true;
       if (`plugin:${server.pluginDir}:${server.name}` === req) return true;
     }
-    if (req === 'dsh-genui-a2ui' && server.name === 'a2ui') return true;
-    if (req === 'a2ui' && server.name === 'dsh-genui-a2ui') return true;
+    const normReq = req === 'agy-genui-a2ui' ? 'dsh-genui-a2ui' : req;
+    const normName = server.name === 'agy-genui-a2ui' ? 'dsh-genui-a2ui' : server.name;
+    if (normReq === 'dsh-genui-a2ui' && normName === 'a2ui') return true;
+    if (normReq === 'a2ui' && normName === 'dsh-genui-a2ui') return true;
+    if (normReq === 'dsh-genui-a2ui' && server.pluginDir === 'agy-genui-a2ui') return true;
     if (server.name.endsWith(`:${req}`) || req.endsWith(`:${server.name}`)) return true;
     return false;
   }
@@ -296,7 +299,7 @@ export class McpAppBridge {
     }
 
     const hostHome =
-      host.kind === 'local' ? localHomeDir : await this.executor.resolveRemoteHome(host).catch(() => '/root');
+      this.executor.isLocalHost(host) ? localHomeDir : await this.executor.resolveRemoteHome(host).catch(() => '/root');
 
     let pluginRoot: string | undefined;
     let pluginDataDir: string | undefined;
@@ -307,7 +310,7 @@ export class McpAppBridge {
       const candidateBuiltin = path.posix.join(hostHome, '.dsh', 'plugin-packages', server.pluginDir);
       pluginDataDir = path.posix.join(hostHome, '.dsh', 'plugin-data', server.pluginDir);
 
-      if (host.kind === 'local') {
+      if (this.executor.isLocalHost(host)) {
         const localUser = path.join(localHomeDir, '.dsh', 'plugins', server.pluginDir);
         const localBuiltin = path.join(localHomeDir, '.dsh', 'plugin-packages', server.pluginDir);
         pluginRoot = fs.existsSync(localUser) ? localUser : fs.existsSync(localBuiltin) ? localBuiltin : localUser;
@@ -370,7 +373,7 @@ process.stdout.write(JSON.stringify({ root, vars }));
         if (varName === 'HOME') return hostHome;
         if (Object.prototype.hasOwnProperty.call(savedPluginVars, varName)) return savedPluginVars[varName]!;
         if (server.env && Object.prototype.hasOwnProperty.call(server.env, varName)) return server.env[varName]!;
-        if (host.kind === 'local' && typeof process.env[varName] === 'string') return process.env[varName]!;
+        if (this.executor.isLocalHost(host) && typeof process.env[varName] === 'string') return process.env[varName]!;
         return full;
       });
 
@@ -461,7 +464,8 @@ process.stdout.write(JSON.stringify({ root, vars }));
   ): Promise<unknown[]> {
     const targetUrl = runtime.commandOrUrl;
     const isRemoteLoopback =
-      host.kind === 'ssh' && /^https?:\/\/(127\.0\.0\.1|localhost|\[::1\])(?::|\/|$)/i.test(targetUrl);
+      !this.executor.isLocalHost(host) &&
+      /^https?:\/\/(127\.0\.0\.1|localhost|\[::1\])(?::|\/|$)/i.test(targetUrl);
 
     if (isRemoteLoopback) {
       // Execute HTTP JSON-RPC directly on the remote SSH host so loopback MCP servers work seamlessly
@@ -489,7 +493,7 @@ process.stdout.write(JSON.stringify({ root, vars }));
     params: {
       protocolVersion: '2025-03-26',
       capabilities: { extensions: { 'io.modelcontextprotocol/ui': { mimeTypes: ['text/html;profile=mcp-app'] } } },
-      clientInfo: { name: 'agy-mobile', version: '1.0.0' }
+      clientInfo: { name: 'endlink', version: '1.0.0' }
     }
   });
   await post({ jsonrpc: '2.0', method: 'notifications/initialized', params: {} }).catch(() => {});
@@ -558,7 +562,7 @@ process.stdout.write(JSON.stringify({ root, vars }));
             },
           },
         },
-        clientInfo: { name: 'agy-mobile', version: '1.0.0' },
+        clientInfo: { name: 'endlink', version: '1.0.0' },
       },
     });
     await postMsg({ jsonrpc: '2.0', method: 'notifications/initialized', params: {} }).catch(() => undefined);
@@ -599,7 +603,7 @@ process.stdout.write(JSON.stringify({ root, vars }));
       }
 
       let child: ReturnType<typeof spawn>;
-      if (host.kind === 'local') {
+      if (this.executor.isLocalHost(host)) {
         child = spawn(runtime.commandOrUrl, runtime.args, {
           cwd: runtime.cwd && fs.existsSync(runtime.cwd) ? runtime.cwd : undefined,
           env: {
@@ -801,7 +805,7 @@ process.stdout.write(JSON.stringify({ root, vars }));
               },
             },
           },
-          clientInfo: { name: 'agy-mobile', version: '1.0.0' },
+          clientInfo: { name: 'endlink', version: '1.0.0' },
         },
       });
     });
@@ -939,7 +943,7 @@ process.stdout.write(JSON.stringify({ root, vars }));
       })
     );
 
-    // Ensure built-in A2UI Dock (`a2ui_dock`) entrypoint is available if `agy-genui-a2ui` is installed
+    // Ensure built-in A2UI Dock (`a2ui_dock`) entrypoint is available if `dsh-genui-a2ui` is installed
     const hasA2uiDock = entrypoints.some(
       (e) => e.toolName === 'a2ui_dock' || e.resourceUri.includes('app.html')
     );
@@ -947,9 +951,14 @@ process.stdout.write(JSON.stringify({ root, vars }));
       const a2uiHtml = await loadA2uiHostHtmlForHost(this.executor, host, 'app.html', localHomeDir);
       if (a2uiHtml?.found) {
         const a2uiServer = enabledServers.find(
-          (s) => s.name === 'a2ui' || s.pluginDir === 'agy-genui-a2ui' || s.name === 'agy-genui-a2ui'
+          (s) =>
+            s.name === 'a2ui' ||
+            s.name === 'dsh-genui-a2ui' ||
+            s.name === 'agy-genui-a2ui' ||
+            s.pluginDir === 'dsh-genui-a2ui' ||
+            s.pluginDir === 'agy-genui-a2ui'
         );
-        const serverName = a2uiServer?.name ?? 'agy-genui-a2ui';
+        const serverName = a2uiServer?.name ?? 'dsh-genui-a2ui';
         entrypoints.push({
           id: `${serverName}:a2ui_dock`,
           serverName,
@@ -1041,8 +1050,12 @@ process.stdout.write(JSON.stringify({ root, vars }));
     try {
       server = await this.resolveServerConfig(host, serverName, opts?.workspace, localHomeDir);
     } catch (err) {
-      // Allow built-in agy-genui-a2ui fallback even if MCP server config is omitted
-      if (serverName !== 'agy-genui-a2ui' && serverName !== 'a2ui') {
+      // Allow built-in dsh-genui-a2ui fallback (legacy agy-genui-a2ui alias kept) even if MCP server config is omitted
+      if (
+        serverName !== 'dsh-genui-a2ui' &&
+        serverName !== 'agy-genui-a2ui' &&
+        serverName !== 'a2ui'
+      ) {
         throw err;
       }
     }
@@ -1096,8 +1109,10 @@ process.stdout.write(JSON.stringify({ root, vars }));
         }
         // Fallback to A2UI dist HTML if this is the A2UI server
         const isA2ui =
+          serverName === 'dsh-genui-a2ui' ||
           serverName === 'agy-genui-a2ui' ||
           serverName === 'a2ui' ||
+          server.pluginDir === 'dsh-genui-a2ui' ||
           server.pluginDir === 'agy-genui-a2ui' ||
           cleanUri.startsWith('ui://a2ui');
         if (!isA2ui) {

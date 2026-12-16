@@ -7,6 +7,26 @@ import { ResponsiveSheet } from './ui/ResponsiveSheet';
 
 type FeedFilterKind = 'all' | 'approval' | 'question' | 'running' | 'completed' | 'error';
 
+const FEEDS_DISMISSED_STORAGE_KEY = 'endlink.feeds.dismissed.v1';
+const FEEDS_READ_STORAGE_KEY = 'endlink.feeds.read.v1';
+
+function readStoredRecord(key: string): Record<string, boolean> {
+  try {
+    if (typeof sessionStorage === 'undefined') return {};
+    const raw = sessionStorage.getItem(key);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw) as unknown;
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
+    const out: Record<string, boolean> = {};
+    for (const [k, v] of Object.entries(parsed as Record<string, unknown>)) {
+      if (v) out[k] = true;
+    }
+    return out;
+  } catch {
+    return {};
+  }
+}
+
 export const FeedsSheet: React.FC = () => {
   const {
     feeds,
@@ -30,7 +50,12 @@ export const FeedsSheet: React.FC = () => {
   const [refreshing, setRefreshing] = useState(false);
   const [kindFilter, setKindFilter] = useState<FeedFilterKind>('all');
   const [hostFilterId, setHostFilterId] = useState<string>('all');
-  const [dismissedIds, setDismissedIds] = useState<Record<string, boolean>>({});
+  const [dismissedIds, setDismissedIds] = useState<Record<string, boolean>>(() =>
+    readStoredRecord(FEEDS_DISMISSED_STORAGE_KEY),
+  );
+  const [readIds, setReadIds] = useState<Record<string, boolean>>(() =>
+    readStoredRecord(FEEDS_READ_STORAGE_KEY),
+  );
   const [replyBySession, setReplyBySession] = useState<Record<string, string>>({});
   const [rejectFeedbackById, setRejectFeedbackById] = useState<Record<string, string>>({});
   const [showRejectInputId, setShowRejectInputId] = useState<string | null>(null);
@@ -40,12 +65,33 @@ export const FeedsSheet: React.FC = () => {
     void refreshFeeds();
   }, [refreshFeeds]);
 
+  useEffect(() => {
+    try {
+      if (typeof sessionStorage !== 'undefined') {
+        sessionStorage.setItem(FEEDS_DISMISSED_STORAGE_KEY, JSON.stringify(dismissedIds));
+      }
+    } catch {
+      // sessionStorage may be unavailable (private mode / quota); keep in-memory only.
+    }
+  }, [dismissedIds]);
+
+  useEffect(() => {
+    try {
+      if (typeof sessionStorage !== 'undefined') {
+        sessionStorage.setItem(FEEDS_READ_STORAGE_KEY, JSON.stringify(readIds));
+      }
+    } catch {
+      // ignore persistence failures
+    }
+  }, [readIds]);
+
   // Merge backend feeds with live session state (approvals, pending ask_question, turn errors, running, unread) (ECO-FEED-01)
   const allItems = useMemo<FeedItem[]>(() => {
     const map = new Map<string, FeedItem>();
     for (const f of feeds) {
       if (!f.dismissed && !dismissedIds[f.id]) {
-        map.set(f.id, f);
+        const isRead = Boolean(readIds[f.id] || readIds[f.sessionId]);
+        map.set(f.id, isRead && f.unread ? { ...f, unread: false } : f);
       }
     }
 
@@ -77,7 +123,7 @@ export const FeedsSheet: React.FC = () => {
             summary: approval.command || approval.title,
             planProgress: total > 0 ? { done, total } : undefined,
             approval,
-            unread: true,
+            unread: !readIds[id],
             updatedAt: approval.createdAt || s.updatedAt,
           });
         }
@@ -95,7 +141,7 @@ export const FeedsSheet: React.FC = () => {
             summary: pendingQ.prompt || pendingQ.question || '等待回答结构化问题',
             planProgress: total > 0 ? { done, total } : undefined,
             askQuestion: pendingQ,
-            unread: true,
+            unread: !readIds[id],
             updatedAt: s.updatedAt,
           });
         }
@@ -112,7 +158,7 @@ export const FeedsSheet: React.FC = () => {
             kind: 'error',
             summary: `${errNotice.title}: ${errNotice.message}`,
             errorNotice: errNotice,
-            unread: s.unread,
+            unread: Boolean(s.unread) && !readIds[id] && !readIds[s.id],
             updatedAt: errNotice.createdAt || s.updatedAt,
           });
         }
@@ -129,7 +175,7 @@ export const FeedsSheet: React.FC = () => {
             kind: s.status === 'running' ? 'running' : 'completed',
             summary: s.focus || lastMsg?.text?.slice(0, 160) || '会话状态已更新',
             planProgress: total > 0 ? { done, total } : undefined,
-            unread: s.unread,
+            unread: Boolean(s.unread) && !readIds[id] && !readIds[s.id],
             updatedAt: s.updatedAt,
           });
         }
@@ -148,7 +194,7 @@ export const FeedsSheet: React.FC = () => {
       if (rank[a.kind] !== rank[b.kind]) return rank[a.kind] - rank[b.kind];
       return (Date.parse(b.updatedAt || '0') || 0) - (Date.parse(a.updatedAt || '0') || 0);
     });
-  }, [feeds, sessions, pendingApprovals, dismissedIds]);
+  }, [feeds, sessions, pendingApprovals, dismissedIds, readIds]);
 
   const items = useMemo(() => {
     return allItems.filter((item) => {
@@ -183,6 +229,8 @@ export const FeedsSheet: React.FC = () => {
       await sendPrompt(sessionId, text);
       setReplyBySession((prev) => ({ ...prev, [sessionId]: '' }));
       showToast('已发送快速回复');
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : '发送快速回复失败', 'error');
     } finally {
       setBusyId(null);
     }
@@ -206,7 +254,9 @@ export const FeedsSheet: React.FC = () => {
           <div className="flex items-center gap-1 relative z-10 shrink-0">
             <button
               type="button"
-              onClick={() => void markAllRead(hostFilterId !== 'all' ? hostFilterId : undefined)}
+              onClick={() =>
+                void markAllRead(hostFilterId !== 'all' ? hostFilterId : undefined).catch(() => {})
+              }
               className="g-ghost px-2.5 h-8 text-[11.5px] font-mono g-cyan flex items-center gap-1"
             >
               <IconCheck className="w-3.5 h-3.5" />
@@ -347,7 +397,10 @@ export const FeedsSheet: React.FC = () => {
                       {item.unread && (
                         <button
                           type="button"
-                          onClick={() => void markSessionRead(item.sessionId)}
+                          onClick={() => {
+                            setReadIds((prev) => ({ ...prev, [item.id]: true, [item.sessionId]: true }));
+                            void markSessionRead(item.sessionId).catch(() => {});
+                          }}
                           className="g-ghost min-h-[32px] px-2 text-[11px] font-mono g-cyan hover:underline"
                         >
                           已读
@@ -375,7 +428,7 @@ export const FeedsSheet: React.FC = () => {
                   </div>
 
                   {appr?.reason && (
-                    <div className="text-[11px] g-ink-3">Reason: {appr.reason}</div>
+                    <div className="text-[11px] g-ink-3">原因：{appr.reason}</div>
                   )}
 
                   {item.planProgress && item.planProgress.total > 0 && (
@@ -445,19 +498,6 @@ export const FeedsSheet: React.FC = () => {
                             >
                               允许执行
                             </button>
-                            {!appr.forceAsk && (
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  void resolveApproval(appr.id, 'allow', 'allow_always', {
-                                    editedScope: scopeVal.trim() || undefined,
-                                  })
-                                }
-                                className="g-card h-7 px-2.5 r-xs text-[11px] font-bold g-cyan border-[var(--g-cyan-ring)]"
-                              >
-                                始终允许
-                              </button>
-                            )}
                           </>
                         )}
                         <button
@@ -507,7 +547,13 @@ export const FeedsSheet: React.FC = () => {
                     <div className="pt-1 flex items-center justify-between gap-2">
                       <span className="text-[10.5px] font-mono g-ink-3">
                         共 {item.askQuestion.questions?.length || 1} 题 ·{' '}
-                        {item.askQuestion.options?.length || 0} 选项
+                        {item.askQuestion.questions?.length
+                          ? item.askQuestion.questions.reduce(
+                              (sum, q) => sum + (q.options?.length || 0),
+                              0,
+                            )
+                          : item.askQuestion.options?.length || 0}{' '}
+                        选项
                       </span>
                       <button
                         type="button"

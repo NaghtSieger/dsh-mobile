@@ -24,7 +24,7 @@ export class PushService {
       keys = {
         publicKey: generated.publicKey,
         privateKey: generated.privateKey,
-        subject: 'mailto:dsh-mobile@localhost',
+        subject: 'mailto:endlink@localhost',
       };
       this.store.saveVapidKeys(keys);
     }
@@ -56,11 +56,51 @@ export class PushService {
     return { count: list.length };
   }
 
-  async sendToAll(payload: PushPayload): Promise<{ sent: number; failed: number; removed: number }> {
+  async sendToAll(payload: PushPayload): Promise<{
+    sent: number;
+    failed: number;
+    removed: number;
+    webPush: {
+      subscriptions: number;
+      sent: number;
+      failed: number;
+      removed: number;
+    };
+    native: {
+      total: number;
+      ios: number;
+      android: number;
+      delivered: number;
+      skipped: number;
+      apnsConfigured: boolean;
+      missingApnsEnv: string[];
+      note: string;
+    };
+  }> {
     const subs = this.store.getPushSubscriptions();
-    if (subs.length === 0) {
-      return { sent: 0, failed: 0, removed: 0 };
-    }
+    const deviceTokens = this.store.getDeviceTokens();
+    const requiredApnsEnv = [
+      'ENDLINK_APNS_KEY_PATH',
+      'ENDLINK_APNS_KEY_ID',
+      'ENDLINK_APNS_TEAM_ID',
+      'ENDLINK_APNS_BUNDLE_ID',
+    ];
+    const missingApnsEnv = requiredApnsEnv.filter((name) => !process.env[name]?.trim());
+    const apnsConfigured = missingApnsEnv.length === 0;
+    const iosTokens = deviceTokens.filter((t) => t.platform === 'ios').length;
+    const androidTokens = deviceTokens.filter((t) => t.platform === 'android').length;
+    const nativeStatus = {
+      total: deviceTokens.length,
+      ios: iosTokens,
+      android: androidTokens,
+      delivered: 0,
+      skipped: deviceTokens.length,
+      apnsConfigured,
+      missingApnsEnv,
+      note: apnsConfigured
+        ? 'ENDLINK_APNS_* credentials detected, but APNs delivery is not implemented in this server; native tokens were skipped.'
+        : 'APNs credentials (ENDLINK_APNS_*) are not configured; native device tokens are recorded but not delivered.',
+    };
 
     const enriched: PushPayload = {
       ...payload,
@@ -78,6 +118,16 @@ export class PushService {
     let sent = 0;
     let failed = 0;
     let removed = 0;
+
+    if (subs.length === 0) {
+      return {
+        sent: 0,
+        failed: 0,
+        removed: 0,
+        webPush: { subscriptions: 0, sent: 0, failed: 0, removed: 0 },
+        native: nativeStatus,
+      };
+    }
 
     await Promise.all(
       subs.map(async (sub) => {
@@ -98,6 +148,17 @@ export class PushService {
       })
     );
 
-    return { sent, failed, removed };
+    return {
+      sent,
+      failed,
+      removed,
+      webPush: {
+        subscriptions: subs.length,
+        sent,
+        failed,
+        removed,
+      },
+      native: nativeStatus,
+    };
   }
 }

@@ -31,9 +31,13 @@ import {
   getMimeTypeForPath,
   isSensitivePath,
   MAX_MEDIA_BYTES,
+  parseHttpRangeHeader,
   streamVerifiedFileWithRange,
 } from './media-proxy.js';
 import { HostExecutor, shellQuote } from './ssh-exec.js';
+import type { DshGatewayManager } from './dsh-gateway.js';
+import { parseUnifiedSessionId } from './dsh-peer-ids.js';
+import type { DshRpcClient } from './dsh-rpc-client.js';
 
 const SKIP_DIRS = new Set([
   '.git',
@@ -233,6 +237,172 @@ export const MAX_UPLOAD_BYTES = 20 * 1024 * 1024;
 
 function httpError(statusCode: number, message: string): Error & { statusCode: number } {
   return Object.assign(new Error(message), { statusCode });
+}
+
+interface WorkspaceDshOpts {
+  dshGateway?: DshGatewayManager;
+  sessionId?: string;
+}
+
+interface ResolvedDshWorkspaceContext {
+  gateway: DshGatewayManager;
+  rpc: DshRpcClient;
+  rawSessionId: string;
+  unifiedSessionId: string;
+  workspaceRoot?: string;
+}
+
+/**
+ * Resolve a DSH-native workspace file context for remote hosts that have an
+ * active session but no SSH shell access. Local hosts keep using direct FS.
+ */
+async function resolveDshWorkspaceContext(
+  executor: HostExecutor,
+  host: HostConfig,
+  opts?: WorkspaceDshOpts
+): Promise<ResolvedDshWorkspaceContext | null> {
+  if (!opts?.dshGateway || !opts.sessionId) return null;
+  if (executor.isLocalHost(host)) return null;
+  const parsed = parseUnifiedSessionId(opts.sessionId);
+  if (!parsed || parsed.hostId !== host.id) return null;
+  if (!opts.dshGateway.isHostConnected(parsed.hostId)) return null;
+  try {
+    const rpc = await opts.dshGateway.getRpcClient(parsed.hostId);
+    const session =
+      opts.dshGateway.getSession(opts.sessionId) ?? opts.dshGateway.getSession(parsed.rawId);
+    return {
+      gateway: opts.dshGateway,
+      rpc,
+      rawSessionId: parsed.rawId,
+      unifiedSessionId: opts.sessionId,
+      workspaceRoot: session?.workspace,
+    };
+  } catch {
+    return null;
+  }
+}
+
+interface DshListingEntry {
+  name: string;
+  type: 'file' | 'directory' | 'other';
+  size?: number;
+}
+
+async function dshListDirectory(
+  rpc: DshRpcClient,
+  rawSessionId: string,
+  targetPath: string
+): Promise<{ path: string; entries: DshListingEntry[]; truncated: boolean } | null> {
+  try {
+    const res = await rpc.call<{
+      path?: string;
+      entries?: DshListingEntry[];
+      truncated?: boolean;
+    }>('workspaceFiles/list', {
+      workspaceFileScopeId: rawSessionId,
+      path: targetPath,
+    });
+    if (!res.ok || !res.value || !Array.isArray(res.value.entries)) return null;
+    return {
+      path: typeof res.value.path === 'string' ? res.value.path : '',
+      entries: res.value.entries,
+      truncated: Boolean(res.value.truncated),
+    };
+  } catch {
+    return null;
+  }
+}
+
+function expandDshAttachmentBuffer(
+  attachments: Map<string, Buffer>,
+  value: Record<string, unknown>
+): Buffer | null {
+  const direct =
+    attachments.get('data') ??
+    attachments.get('value.data') ??
+    attachments.get('result.value.data') ??
+    attachments.get('bytes');
+  if (direct) return direct;
+  if (attachments.size > 0) {
+    const last = [...attachments.values()][attachments.size - 1];
+    if (last) return last;
+  }
+  const rawData = value.data;
+  if (rawData instanceof Uint8Array) return Buffer.from(rawData);
+  if (Array.isArray(rawData) && rawData.every((n) => typeof n === 'number')) {
+    return Buffer.from(rawData as number[]);
+  }
+  if (typeof rawData === 'string') return Buffer.from(rawData, 'base64');
+  return null;
+}
+
+async function dshReadBytesRange(
+  rpc: DshRpcClient,
+  rawSessionId: string,
+  targetPath: string,
+  offset: number,
+  length: number
+): Promise<{ buffer: Buffer; eof: boolean; offset: number; size?: number } | null> {
+  try {
+    const res = await rpc.callUnaryWithAttachments<{
+      buffer: Buffer;
+      eof: boolean;
+      offset: number;
+      size?: number;
+    }>(
+      'workspaceFiles/readBytes',
+      {
+        args: {
+          workspaceFileScopeId: rawSessionId,
+          path: targetPath,
+          options: { range: { offset, length } },
+        },
+      },
+      (value, attachments) => {
+        const v = (value ?? {}) as Record<string, unknown>;
+        const buf = expandDshAttachmentBuffer(attachments, v) ?? Buffer.alloc(0);
+        return {
+          buffer: buf,
+          eof: v.eof === true,
+          offset: typeof v.offset === 'number' ? v.offset : offset,
+          size: typeof v.bytes === 'number' ? v.bytes : undefined,
+        };
+      }
+    );
+    if (!res.ok || !res.value) return null;
+    return res.value;
+  } catch {
+    return null;
+  }
+}
+
+async function dshReadTextPage(
+  rpc: DshRpcClient,
+  rawSessionId: string,
+  targetPath: string
+): Promise<{ text: string; eof: boolean; lines?: number; bytes?: number } | null> {
+  try {
+    const res = await rpc.call<{
+      text?: string;
+      content?: string;
+      eof?: boolean;
+      lines?: number;
+      bytes?: number;
+    }>('workspaceFiles/read', {
+      workspaceFileScopeId: rawSessionId,
+      path: targetPath,
+      range: {},
+    });
+    if (!res.ok || !res.value) return null;
+    return {
+      text: typeof res.value.text === 'string' ? res.value.text : String(res.value.content ?? ''),
+      eof: res.value.eof !== false,
+      lines: typeof res.value.lines === 'number' ? res.value.lines : undefined,
+      bytes: typeof res.value.bytes === 'number' ? res.value.bytes : undefined,
+    };
+  } catch {
+    return null;
+  }
 }
 
 /**
@@ -631,7 +801,13 @@ export async function listWorkspaceFiles(
   workspace: string,
   query = '',
   limit = 80,
-  opts?: { activeWorkspaces?: string[]; homeDir?: string; includeSkills?: boolean }
+  opts?: {
+    activeWorkspaces?: string[];
+    homeDir?: string;
+    includeSkills?: boolean;
+    dshGateway?: DshGatewayManager;
+    sessionId?: string;
+  }
 ): Promise<MentionItem[]> {
   const ws = workspace.trim();
   if (!ws || ws.includes('\0')) return [];
@@ -647,7 +823,99 @@ export async function listWorkspaceFiles(
   const { cleanPath, startLine, endLine } = stripLineAnchorFromPath(query);
   let items: MentionItem[] = [];
 
-  if (host.kind === 'local') {
+  const dshCtx = await resolveDshWorkspaceContext(executor, host, opts);
+
+  if (dshCtx) {
+    const q = cleanPath.trim();
+    const qLower = q.toLowerCase();
+    const sessionRoot = dshCtx.workspaceRoot
+      ? path.posix.normalize(dshCtx.workspaceRoot).replace(/\/+$/, '')
+      : undefined;
+    const sameRoot =
+      !sessionRoot ||
+      path.posix.normalize(resolvedWs).replace(/\/+$/, '') === sessionRoot;
+
+    if (q && sameRoot) {
+      try {
+        const searchRes = await dshCtx.rpc.call<{
+          matches?: Array<{ path?: string; type?: string }>;
+        }>('workspaceFiles/search', {
+          workspaceFileScopeId: dshCtx.rawSessionId,
+          request: {
+            query: q,
+            excludedPaths: Array.from(SKIP_DIRS),
+            includeHidden: false,
+            respectGitignore: true,
+          },
+        });
+        if (searchRes.ok && Array.isArray(searchRes.value?.matches)) {
+          for (const match of searchRes.value.matches) {
+            const matchPath = String(match.path ?? '');
+            if (!matchPath) continue;
+            const segs = matchPath.split('/');
+            if (segs.some((s) => s.startsWith('.') && !isAllowedWorkspaceDotEntry(s))) continue;
+            const absCandidate = path.posix.join(resolvedWs, matchPath);
+            if (isSensitivePath(absCandidate)) continue;
+            const isDir = match.type === 'directory';
+            const base = segs[segs.length - 1] ?? matchPath;
+            items.push({
+              kind: isDir ? 'folder' : 'file',
+              extendedKind: isDir ? 'folder' : 'file',
+              label: base,
+              value: matchPath,
+              detail: segs.length > 1 ? segs.slice(0, -1).join('/') : '.',
+              ...(!isDir && startLine ? { startLine } : {}),
+              ...(!isDir && endLine ? { endLine } : {}),
+            });
+            if (items.length >= safeLimit) break;
+          }
+        }
+      } catch {
+        // fall through to listing walk
+      }
+    }
+
+    if (items.length === 0) {
+      const queue: Array<{ abs: string; rel: string; depth: number }> = [
+        { abs: resolvedWs, rel: '', depth: 0 },
+      ];
+      let dirsVisited = 0;
+      while (
+        queue.length > 0 &&
+        items.length < safeLimit &&
+        dirsVisited < 80
+      ) {
+        const cur = queue.shift()!;
+        dirsVisited++;
+        const listed = await dshListDirectory(dshCtx.rpc, dshCtx.rawSessionId, cur.abs);
+        if (!listed) continue;
+        for (const ent of listed.entries) {
+          if (!ent || typeof ent.name !== 'string' || !ent.name) continue;
+          if (!isAllowedWorkspaceDotEntry(ent.name)) continue;
+          const isDir = ent.type === 'directory';
+          if (isDir && SKIP_DIRS.has(ent.name)) continue;
+          const rel = cur.rel ? `${cur.rel}/${ent.name}` : ent.name;
+          const childAbs = path.posix.join(cur.abs, ent.name);
+          if (isSensitivePath(childAbs)) continue;
+          if (!qLower || rel.toLowerCase().includes(qLower) || ent.name.toLowerCase().includes(qLower)) {
+            items.push({
+              kind: isDir ? 'folder' : 'file',
+              extendedKind: isDir ? 'folder' : 'file',
+              label: ent.name,
+              value: rel,
+              detail: cur.rel || '.',
+              ...(!isDir && startLine ? { startLine } : {}),
+              ...(!isDir && endLine ? { endLine } : {}),
+            });
+            if (items.length >= safeLimit) break;
+          }
+          if (isDir && cur.depth < 8) {
+            queue.push({ abs: childAbs, rel, depth: cur.depth + 1 });
+          }
+        }
+      }
+    }
+  } else if (host.kind === 'local') {
     if (fs.existsSync(resolvedWs)) {
       items = listLocalFilesFast(resolvedWs, query, safeLimit);
     }
@@ -665,8 +933,8 @@ const startLine = ${startLine ?? 'null'};
 const endLine = ${endLine ?? 'null'};
 const skip = new Set(${JSON.stringify(Array.from(SKIP_DIRS))});
 const allowedDot = new Set(${JSON.stringify(Array.from(ALLOWED_DOT_ENTRIES))});
-const SENSITIVE_DIRS = new Set(['.ssh','.gnupg','.aws','.kube','.dsh-mobile','.docker']);
-const SENSITIVE_FILES = new Set(['id_rsa','id_dsa','id_ed25519','id_ecdsa','authorized_keys','known_hosts','auth.json','vapid.json','credentials','credentials.json','secrets.json','.netrc','.npmrc','.pypirc']);
+const SENSITIVE_DIRS = new Set(['.ssh','.gnupg','.aws','.kube','.agy-mobile','.dsh-mobile','.docker']);
+const SENSITIVE_FILES = new Set(['id_rsa','id_dsa','id_ed25519','id_ecdsa','authorized_keys','known_hosts','auth.json','hosts.json','vapid.json','credentials','credentials.json','.credentials.yaml','credentials.yaml','secrets.json','.netrc','.npmrc','.pypirc']);
 const SENSITIVE_EXTS = new Set(['.pem','.key','.p12','.pfx','.jks','.kdbx']);
 function isSensitive(p) {
   const segs = p.split('/').filter(Boolean);
@@ -787,6 +1055,8 @@ export async function listWorkspaceMentions(
     sessions?: Array<{ id: string; rawId: string; title: string; workspace?: string }>;
     mcpServers?: Array<{ name: string; status?: string; toolsCount?: number }>;
     terminals?: Array<{ id: string; title: string; cwd: string }>;
+    dshGateway?: DshGatewayManager;
+    sessionId?: string;
   }
 ): Promise<MentionItem[]> {
   const limit = Math.max(1, Math.min(200, opts?.limit ?? 60));
@@ -801,6 +1071,8 @@ export async function listWorkspaceMentions(
       activeWorkspaces: opts?.activeWorkspaces,
       homeDir,
       includeSkills: false,
+      dshGateway: opts?.dshGateway,
+      sessionId: opts?.sessionId,
     });
     for (const item of fileItems) {
       if (filterKind && item.kind !== filterKind) continue;
@@ -1002,10 +1274,44 @@ export async function listDirectoryTree(
   workspace: string,
   relPath = '',
   activeWorkspaces: string[] = [],
-  localHomeDir = os.homedir()
+  localHomeDir = os.homedir(),
+  opts?: WorkspaceDshOpts
 ): Promise<{ path: string; entries: FileTreeEntry[] }> {
   const wsAbs = await resolveAllowedWorkspaceAsync(executor, host, workspace, activeWorkspaces, localHomeDir);
   const { absPath, relNorm } = resolveRelativeTarget(wsAbs, relPath);
+
+  const dshCtx = await resolveDshWorkspaceContext(executor, host, opts);
+  if (dshCtx) {
+    const listed = await dshListDirectory(dshCtx.rpc, dshCtx.rawSessionId, absPath);
+    if (!listed) {
+      throw httpError(404, 'Directory not found');
+    }
+    const dshPath = listed.path;
+    const dshPathNorm = dshPath.replace(/\/+$/, '');
+    const entries: FileTreeEntry[] = [];
+    for (const ent of listed.entries) {
+      if (!ent || typeof ent.name !== 'string' || !ent.name) continue;
+      if (ent.name === '.git' || ent.name === 'node_modules') continue;
+      const childAbs = path.posix.join(absPath, ent.name);
+      if (isSensitivePath(childAbs)) continue;
+      const childRel = dshPathNorm ? `${dshPathNorm}/${ent.name}` : ent.name;
+      const kind: FileTreeEntry['kind'] = ent.type === 'directory' ? 'dir' : 'file';
+      entries.push({
+        name: ent.name,
+        path: childRel,
+        kind,
+        ...(kind === 'file' && typeof ent.size === 'number' ? { size: ent.size } : {}),
+      });
+    }
+    entries.sort((a, b) => {
+      if (a.kind !== b.kind) return a.kind === 'dir' ? -1 : 1;
+      return a.name.localeCompare(b.name);
+    });
+    return {
+      path: typeof listed.path === 'string' ? listed.path : relNorm,
+      entries,
+    };
+  }
 
   if (host.kind === 'local') {
     const realDir = assertLocalRealPathInsideWorkspace(wsAbs, absPath);
@@ -1062,8 +1368,8 @@ const path = require('path');
 const wsAbs = ${JSON.stringify(wsAbs)};
 const targetAbs = ${JSON.stringify(absPath)};
 const relNorm = ${JSON.stringify(relNorm)};
-const SENSITIVE_DIRS = new Set(['.ssh','.gnupg','.aws','.kube','.dsh-mobile','.docker']);
-const SENSITIVE_FILES = new Set(['id_rsa','id_dsa','id_ed25519','id_ecdsa','authorized_keys','known_hosts','auth.json','vapid.json','credentials','credentials.json','secrets.json','.netrc','.npmrc','.pypirc']);
+const SENSITIVE_DIRS = new Set(['.ssh','.gnupg','.aws','.kube','.agy-mobile','.dsh-mobile','.docker']);
+const SENSITIVE_FILES = new Set(['id_rsa','id_dsa','id_ed25519','id_ecdsa','authorized_keys','known_hosts','auth.json','hosts.json','vapid.json','credentials','credentials.json','.credentials.yaml','credentials.yaml','secrets.json','.netrc','.npmrc','.pypirc']);
 const SENSITIVE_EXTS = new Set(['.pem','.key','.p12','.pfx','.jks','.kdbx']);
 function isSensitive(p) {
   const segs = p.split('/').filter(Boolean);
@@ -1153,6 +1459,29 @@ try {
   return { path: parsed.path ?? relNorm, entries: parsed.entries ?? [] };
 }
 
+/**
+ * Alias for {@link listDirectoryTree} with optional DSH-native remote fallback.
+ */
+export async function readWorkspaceTree(
+  executor: HostExecutor,
+  host: HostConfig,
+  workspace: string,
+  relPath = '',
+  activeWorkspaces: string[] = [],
+  localHomeDir = os.homedir(),
+  opts?: WorkspaceDshOpts
+): Promise<{ path: string; entries: FileTreeEntry[] }> {
+  return listDirectoryTree(
+    executor,
+    host,
+    workspace,
+    relPath,
+    activeWorkspaces,
+    localHomeDir,
+    opts
+  );
+}
+
 export async function readWorkspaceFile(
   executor: HostExecutor,
   host: HostConfig,
@@ -1160,13 +1489,88 @@ export async function readWorkspaceFile(
   relPath: string,
   activeWorkspaces: string[] = [],
   localHomeDir = os.homedir(),
-  opts?: { offset?: number; length?: number }
+  opts?: WorkspaceDshOpts & { offset?: number; length?: number }
 ): Promise<FileContentResult> {
   if (!relPath.trim()) throw httpError(400, 'File path is required');
   const wsAbs = await resolveAllowedWorkspaceAsync(executor, host, workspace, activeWorkspaces, localHomeDir);
   const { absPath, relNorm } = resolveRelativeTarget(wsAbs, relPath);
   const byteOffset = Math.max(0, Math.floor(opts?.offset ?? 0));
-  const maxTextBytes = Math.max(1024, Math.min(2 * 1024 * 1024, Math.floor(opts?.length ?? 256 * 1024)));
+  const maxTextBytes = Math.max(1, Math.min(2 * 1024 * 1024, Math.floor(opts?.length ?? 256 * 1024)));
+
+  const dshCtx = await resolveDshWorkspaceContext(executor, host, opts);
+  if (dshCtx) {
+    const name = path.posix.basename(relNorm || absPath);
+    const mimeType = detectFileMime(name);
+    const ext = path.posix.extname(name).toLowerCase();
+    const isBinaryExt =
+      BINARY_ARTIFACT_EXTS.has(ext) ||
+      /\.(zip|tar|gz|exe|bin|dylib|so|wasm|sqlite|db)$/i.test(ext);
+    const mediaUrl = `/api/media?hostId=${encodeURIComponent(host.id)}&path=${encodeURIComponent(
+      absPath
+    )}${dshCtx.unifiedSessionId ? `&sessionId=${encodeURIComponent(dshCtx.unifiedSessionId)}` : ''}`;
+
+    const byteRes = await dshReadBytesRange(
+      dshCtx.rpc,
+      dshCtx.rawSessionId,
+      absPath,
+      byteOffset,
+      maxTextBytes
+    );
+    if (byteRes) {
+      const buf = byteRes.buffer;
+      const hasNull = buf.subarray(0, Math.min(buf.length, 4096)).includes(0);
+      const binary = isBinaryExt || hasNull || mimeType.startsWith('image/') || mimeType.startsWith('video/') || mimeType.startsWith('audio/') || mimeType === 'application/pdf';
+      const totalSize =
+        typeof byteRes.size === 'number'
+          ? byteRes.size
+          : byteRes.eof
+            ? byteRes.offset + buf.length
+            : undefined;
+      if (binary) {
+        return {
+          path: relNorm,
+          name,
+          mimeType,
+          size: totalSize ?? byteRes.offset + buf.length,
+          binary: true,
+          truncated: false,
+          mediaUrl,
+        };
+      }
+      const truncated = !byteRes.eof;
+      const nextEnd = byteRes.offset + buf.length;
+      return {
+        path: relNorm,
+        name,
+        mimeType,
+        size: totalSize ?? nextEnd,
+        binary: false,
+        truncated,
+        offset: byteRes.offset,
+        ...(truncated ? { nextOffset: nextEnd } : {}),
+        content: buf.toString('utf8'),
+      };
+    }
+
+    // Fallback to the line-oriented workspaceFiles/read endpoint.
+    const page = await dshReadTextPage(dshCtx.rpc, dshCtx.rawSessionId, absPath);
+    if (!page) {
+      throw httpError(404, 'File not found');
+    }
+    const content = page.text;
+    const encodedSize = page.bytes ?? Buffer.byteLength(content, 'utf8');
+    return {
+      path: relNorm,
+      name,
+      mimeType,
+      size: encodedSize,
+      binary: isBinaryExt,
+      truncated: page.eof === false,
+      offset: 0,
+      ...(page.eof === false ? { nextOffset: Buffer.byteLength(content, 'utf8') } : {}),
+      ...(isBinaryExt ? { mediaUrl } : { content }),
+    };
+  }
 
   if (host.kind === 'local') {
     const realFile = assertLocalRealPathInsideWorkspace(wsAbs, absPath);
@@ -1246,8 +1650,8 @@ const targetAbs = ${JSON.stringify(absPath)};
 const relNorm = ${JSON.stringify(relNorm)};
 const byteOffset = ${byteOffset};
 const maxBytes = ${maxTextBytes};
-const SENSITIVE_DIRS = new Set(['.ssh','.gnupg','.aws','.kube','.dsh-mobile','.docker']);
-const SENSITIVE_FILES = new Set(['id_rsa','id_dsa','id_ed25519','id_ecdsa','authorized_keys','known_hosts','auth.json','vapid.json','credentials','credentials.json','secrets.json','.netrc','.npmrc','.pypirc']);
+const SENSITIVE_DIRS = new Set(['.ssh','.gnupg','.aws','.kube','.agy-mobile','.dsh-mobile','.docker']);
+const SENSITIVE_FILES = new Set(['id_rsa','id_dsa','id_ed25519','id_ecdsa','authorized_keys','known_hosts','auth.json','hosts.json','vapid.json','credentials','credentials.json','.credentials.yaml','credentials.yaml','secrets.json','.netrc','.npmrc','.pypirc']);
 const SENSITIVE_EXTS = new Set(['.pem','.key','.p12','.pfx','.jks','.kdbx']);
 function isSensitive(p) {
   const segs = p.split('/').filter(Boolean);
@@ -1584,6 +1988,8 @@ export async function streamWorkspaceDownload(params: {
   req: http.IncomingMessage;
   res: http.ServerResponse;
   corsHeaders?: Record<string, string>;
+  sessionId?: string;
+  dshGateway?: DshGatewayManager;
 }): Promise<void> {
   const wsAbs = await resolveAllowedWorkspaceAsync(
     params.executor,
@@ -1596,7 +2002,80 @@ export async function streamWorkspaceDownload(params: {
   if (!relNorm) throw httpError(400, 'File path is required');
   const filename = path.posix.basename(relNorm);
 
-  if (params.host.kind === 'local') {
+  const dshCtx = await resolveDshWorkspaceContext(params.executor, params.host, {
+    dshGateway: params.dshGateway,
+    sessionId: params.sessionId,
+  });
+  if (dshCtx) {
+    const statRes = await dshCtx.rpc.call<{
+      absolutePath?: string;
+      version?: string;
+      bytes?: number;
+    }>('workspaceFiles/stat', {
+      workspaceFileScopeId: dshCtx.rawSessionId,
+      path: absPath,
+    });
+    if (!statRes.ok || !statRes.value) {
+      throw httpError(404, 'File not found');
+    }
+    const totalSize = typeof statRes.value.bytes === 'number' ? statRes.value.bytes : undefined;
+    const rangeHeader = typeof params.req.headers.range === 'string' ? params.req.headers.range : undefined;
+    const range =
+      totalSize !== undefined
+        ? parseHttpRangeHeader(rangeHeader, totalSize)
+        : { status: 200 as const, start: 0, end: 0 };
+    const mimeType = detectFileMime(relNorm);
+    if (totalSize !== undefined && range.status === 416) {
+      params.res.writeHead(416, {
+        'Content-Type': 'application/json; charset=utf-8',
+        'Content-Range': `bytes */${totalSize}`,
+        'Content-Length': '0',
+        ...(params.corsHeaders ?? {}),
+      });
+      params.res.end();
+      return;
+    }
+    const start = range.start;
+    const length =
+      totalSize === undefined
+        ? MAX_MEDIA_BYTES
+        : totalSize === 0
+          ? 0
+          : range.end - range.start + 1;
+    const bytesRes = await dshReadBytesRange(
+      dshCtx.rpc,
+      dshCtx.rawSessionId,
+      absPath,
+      start,
+      Math.max(1, Math.min(length, MAX_MEDIA_BYTES))
+    );
+    if (!bytesRes) {
+      throw httpError(502, 'Unable to read file bytes from DSH host');
+    }
+    const buf = bytesRes.buffer;
+    const effectiveTotal = totalSize ?? bytesRes.offset + buf.length;
+    const status = totalSize !== undefined ? range.status : 200;
+    const headers: Record<string, string> = {
+      'Content-Type': mimeType,
+      'Content-Length': String(buf.length),
+      'Accept-Ranges': 'bytes',
+      'Cache-Control': 'private, max-age=60',
+      'Content-Disposition': `attachment; filename="${filename.replace(/["\\\r\n]/g, '_')}"`,
+      ...(status === 206 && totalSize !== undefined
+        ? { 'Content-Range': `bytes ${start}-${start + buf.length - 1}/${effectiveTotal}` }
+        : {}),
+      ...(params.corsHeaders ?? {}),
+    };
+    params.res.writeHead(status, headers);
+    if (params.req.method === 'HEAD' || buf.length === 0) {
+      params.res.end();
+      return;
+    }
+    params.res.end(buf);
+    return;
+  }
+
+  if (params.executor.isLocalHost(params.host)) {
     const realFile = assertLocalRealPathInsideWorkspace(wsAbs, absPath);
     const st = fs.statSync(realFile);
     if (!st.isFile()) throw httpError(400, 'Target path is not a file');
@@ -1669,6 +2148,8 @@ export async function searchWorkspaceCode(
     glob?: string;
     activeWorkspaces?: string[];
     homeDir?: string;
+    dshGateway?: DshGatewayManager;
+    sessionId?: string;
   }
 ): Promise<{ matches: CodeSearchMatch[]; truncated: boolean }> {
   const q = query.trim();
@@ -1687,6 +2168,100 @@ export async function searchWorkspaceCode(
     } catch (err) {
       throw httpError(400, `Invalid regular expression: ${err instanceof Error ? err.message : String(err)}`);
     }
+  }
+
+  const dshCtx = await resolveDshWorkspaceContext(executor, host, opts);
+  if (dshCtx) {
+    const escapedLiteral = q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const patSource = useRegex ? q : escapedLiteral;
+    const wrappedSource = wholeWord ? `\\b(?:${patSource})\\b` : patSource;
+    const lineRe = new RegExp(wrappedSource, caseSensitive ? '' : 'i');
+    const globRe = glob ? globToRegExp(glob) : null;
+    const matches: CodeSearchMatch[] = [];
+    let truncated = false;
+    const candidateAbs = new Map<string, { rel: string; size?: number }>();
+
+    // 1) Filename matches reported by DSH workspaceFiles/search.
+    try {
+      const searchRes = await dshCtx.rpc.call<{
+        matches?: Array<{ path?: string; type?: string }>;
+      }>('workspaceFiles/search', {
+        workspaceFileScopeId: dshCtx.rawSessionId,
+        request: {
+          query: q,
+          excludedPaths: Array.from(SKIP_DIRS),
+          includeHidden: false,
+          respectGitignore: true,
+        },
+      });
+      if (searchRes.ok && Array.isArray(searchRes.value?.matches)) {
+        for (const m of searchRes.value.matches) {
+          if (m.type !== 'file') continue;
+          const rel = String(m.path ?? '');
+          if (!rel) continue;
+          const abs = path.posix.join(wsAbs, rel);
+          if (isSensitivePath(abs)) continue;
+          candidateAbs.set(abs, { rel });
+        }
+      }
+    } catch {
+      // ignore search listing failure and continue with directory walk
+    }
+
+    // 2) Bounded directory walk via workspaceFiles/list.
+    const queue: Array<{ abs: string; rel: string; depth: number }> = [
+      { abs: wsAbs, rel: '', depth: 0 },
+    ];
+    let dirsVisited = 0;
+    while (queue.length > 0 && dirsVisited < 60 && candidateAbs.size < 250) {
+      const cur = queue.shift()!;
+      dirsVisited++;
+      const listed = await dshListDirectory(dshCtx.rpc, dshCtx.rawSessionId, cur.abs);
+      if (!listed) continue;
+      for (const ent of listed.entries) {
+        if (!ent || typeof ent.name !== 'string' || !ent.name) continue;
+        if (!isAllowedWorkspaceDotEntry(ent.name)) continue;
+        const rel = cur.rel ? `${cur.rel}/${ent.name}` : ent.name;
+        const childAbs = path.posix.join(cur.abs, ent.name);
+        if (isSensitivePath(childAbs)) continue;
+        if (ent.type === 'directory') {
+          if (SKIP_DIRS.has(ent.name)) continue;
+          if (cur.depth < 8) queue.push({ abs: childAbs, rel, depth: cur.depth + 1 });
+        } else if (ent.type === 'file') {
+          candidateAbs.set(childAbs, { rel, size: ent.size });
+        }
+        if (candidateAbs.size >= 250) break;
+      }
+    }
+
+    for (const [abs, info] of candidateAbs) {
+      if (matches.length >= limit) {
+        truncated = true;
+        break;
+      }
+      if (globRe && !globRe.test(info.rel)) continue;
+      if (typeof info.size === 'number' && info.size > 512 * 1024) continue;
+      const page = await dshReadTextPage(dshCtx.rpc, dshCtx.rawSessionId, abs);
+      if (!page) continue;
+      const lines = page.text.split(/\r?\n/);
+      for (let i = 0; i < lines.length; i++) {
+        const hit = lineRe.exec(lines[i]!);
+        if (hit) {
+          matches.push({
+            path: info.rel,
+            line: i + 1,
+            column: hit.index + 1,
+            preview: lines[i]!.slice(0, 240),
+          });
+          if (matches.length >= limit) {
+            truncated = true;
+            break;
+          }
+        }
+      }
+      if (truncated) break;
+    }
+    return { matches, truncated };
   }
 
   const rgArgs = ['--no-heading', '--with-filename', '--line-number', '--column'];
@@ -1990,7 +2565,7 @@ const allowedExts = new Set(${JSON.stringify(Array.from(ALLOWED_ARTIFACT_EXTS))}
 const includeHidden = ${Boolean(opts?.includeHidden)};
 let dir = null;
 for (const p of profiles) {
-  const cand = path.join(os.homedir(), '.dsh', p, 'brain', rawId);
+  const cand = path.join(os.homedir(), '.dsh', p, rawId);
   if (fs.existsSync(cand)) { dir = cand; break; }
 }
 if (!dir) { process.stdout.write('[]'); process.exit(0); }
@@ -2161,7 +2736,7 @@ const rawId = ${JSON.stringify(rawId)};
 const rel = ${JSON.stringify(safeRel)};
 let baseDir = null;
 for (const p of profiles) {
-  const cand = path.join(os.homedir(), '.dsh', p, 'brain', rawId);
+  const cand = path.join(os.homedir(), '.dsh', p, rawId);
   if (fs.existsSync(path.join(cand, rel))) { baseDir = cand; break; }
 }
 if (!baseDir) process.exit(2);
@@ -2236,7 +2811,7 @@ const rawId = ${JSON.stringify(rawId)};
 const rel = ${JSON.stringify(safeRel)};
 let baseDir = null;
 for (const p of profiles) {
-  const cand = path.join(os.homedir(), '.dsh', p, 'brain', rawId);
+  const cand = path.join(os.homedir(), '.dsh', p, rawId);
   if (fs.existsSync(path.join(cand, rel))) { baseDir = cand; break; }
 }
 if (!baseDir) process.exit(2);
@@ -2332,7 +2907,7 @@ const rawId = ${JSON.stringify(params.rawId)};
 const rel = ${JSON.stringify(safeRel)};
 let baseDir = null;
 for (const p of profiles) {
-  const cand = path.join(os.homedir(), '.dsh', p, 'brain', rawId);
+  const cand = path.join(os.homedir(), '.dsh', p, rawId);
   if (fs.existsSync(path.join(cand, rel))) { baseDir = cand; break; }
 }
 if (!baseDir) { process.stdout.write('{}'); process.exit(0); }
@@ -2383,7 +2958,7 @@ function replayArtifactRevisionsFromJsonl(
   diskMeta?: ArtifactMetadata
 ): ArtifactRevision[] {
   const revisions: ArtifactRevision[] = [];
-  const targetSuffix = `/brain/${rawId}/${safeRel}`;
+  const targetSuffix = `/${rawId}/${safeRel}`;
   let currentContent = '';
   let hasState = false;
 
@@ -2580,7 +3155,7 @@ const rawId = ${JSON.stringify(rawId)};
 const rel = ${JSON.stringify(safeRel)};
 let baseDir = null;
 for (const p of profiles) {
-  const cand = path.join(os.homedir(), '.dsh', p, 'brain', rawId);
+  const cand = path.join(os.homedir(), '.dsh', p, rawId);
   if (fs.existsSync(cand)) { baseDir = cand; break; }
 }
 if (!baseDir) { process.stdout.write('{}'); process.exit(0); }
@@ -2781,6 +3356,8 @@ export async function transcribeDictationAudio(params: {
   audioBuffer: Buffer;
   mimeType?: string;
   lang?: string;
+  dshGateway?: DshGatewayManager;
+  sessionId?: string;
 }): Promise<{ text: string; language?: string; provider: string }> {
   if (params.audioBuffer.length === 0) {
     return { text: '', language: params.lang, provider: 'empty' };
@@ -2796,17 +3373,38 @@ export async function transcribeDictationAudio(params: {
       : params.mimeType?.includes('ogg')
         ? '.ogg'
         : '.webm';
-  const tmpAudio = path.join(os.tmpdir(), `agy-dictation-${process.pid}-${Date.now()}${ext}`);
+  const tmpAudio = path.join(os.tmpdir(), `endlink-dictation-${process.pid}-${Date.now()}${ext}`);
   fs.writeFileSync(tmpAudio, params.audioBuffer, { mode: 0o600 });
 
   try {
-    // 1. Try custom STT command hook if user configured AGY_STT_COMMAND
-    if (process.env.AGY_STT_COMMAND) {
+    // 0. Prefer DSH native `speech/transcribe` when the connected host exposes it.
+    if (params.dshGateway && params.dshGateway.isHostConnected(params.host.id)) {
+      try {
+        const rpc = await params.dshGateway.getRpcClient(params.host.id);
+        const res = await rpc.callRequest<{
+          text?: string;
+          audioSeconds?: number;
+          inferenceSeconds?: number;
+        }>('speech/transcribe', {
+          audioBase64: params.audioBuffer.toString('base64'),
+          ...(params.lang ? { language: params.lang } : {}),
+        });
+        if (res.ok && res.value && typeof res.value.text === 'string') {
+          return { text: res.value.text, language: params.lang, provider: 'dsh-speech' };
+        }
+      } catch {
+        // fall back to local STT providers
+      }
+    }
+
+    // 1. Try custom STT command hook if user configured ENDLINK_STT_COMMAND (legacy AGY alias kept)
+    const sttCommand = process.env.ENDLINK_STT_COMMAND || process.env.AGY_STT_COMMAND;
+    if (sttCommand) {
       const { stdout } = await params.executor.runShell(
         params.host.kind === 'local'
           ? params.host
           : { id: 'local', name: 'local', kind: 'local', platform: os.platform() === 'darwin' ? 'darwin' : 'linux', defaultWorkspaces: ['/tmp'] },
-        `${process.env.AGY_STT_COMMAND} ${shellQuote(tmpAudio)}`,
+        `${sttCommand} ${shellQuote(tmpAudio)}`,
         { timeoutMs: 35000 }
       );
       return { text: stdout.trim(), language: params.lang, provider: 'custom_command' };
@@ -2890,7 +3488,7 @@ const profiles = ${JSON.stringify(profiles)};
 const rawId = ${JSON.stringify(params.rawId)};
 let baseDir = null;
 for (const p of profiles) {
-  const cand = path.join(home, '.dsh', p, 'brain', rawId);
+  const cand = path.join(home, '.dsh', p, rawId);
   if (fs.existsSync(cand)) { baseDir = cand; break; }
 }
 if (!baseDir) { process.stdout.write(JSON.stringify({ logs: [], transcriptLines: [] })); process.exit(0); }
@@ -3564,6 +4162,18 @@ const wsAbs = ${JSON.stringify(wsAbs)};
 const safeName = ${JSON.stringify(safeName)};
 const content = ${JSON.stringify(input.content)};
 const enabled = ${input.enabled === undefined ? 'null' : Boolean(input.enabled)};
+const manifestKey = (kind === 'rules' && (safeName === 'AGENTS' || safeName === 'GEMINI')) ? 'AGENTS' : safeName;
+
+// Respect explicit frontmatter enablement when the caller did not pass enabled.
+const fmMatch = /^---\\r?\\n([\\s\\S]*?)\\r?\\n---/.exec(content);
+let fmEnabled = null;
+if (fmMatch) {
+  const fm = fmMatch[1];
+  const mEn = /^\\s*enabled\\s*:\\s*(true|false)\\s*$/mi.exec(fm);
+  const mDis = /^\\s*disabled\\s*:\\s*(true|false)\\s*$/mi.exec(fm);
+  if (mEn) fmEnabled = mEn[1].toLowerCase() === 'true';
+  else if (mDis) fmEnabled = mDis[1].toLowerCase() !== 'true';
+}
 
 function resolveWsAgentsDir(w) {
   if (fs.existsSync(path.join(w, '.agents'))) return path.join(w, '.agents');
@@ -3583,22 +4193,24 @@ if (kind === 'skills') {
   } else {
     const legacyPath = path.join(home, '.dsh', 'skills', safeName, 'SKILL.md');
     const canonicalBase = path.join(home, '.dsh', 'config');
-    target = fs.existsSync(legacyPath) ? legacyPath : path.join(canonicalBase, 'skills', safeName, 'SKILL.md');
-    manifestDir = canonicalBase;
+    const usingLegacy = fs.existsSync(legacyPath);
+    target = usingLegacy ? legacyPath : path.join(canonicalBase, 'skills', safeName, 'SKILL.md');
+    manifestDir = usingLegacy ? path.join(home, '.dsh') : canonicalBase;
     manifestFile = 'skills.json';
   }
 } else if (kind === 'rules') {
   if (scope === 'workspace') {
     const base = resolveWsAgentsDir(wsAbs);
+    // New/edited root rules always target AGENTS.md (GEMINI.md remains read-compatible).
     target = (safeName === 'AGENTS' || safeName === 'GEMINI')
-      ? path.join(wsAbs, safeName + '.md')
+      ? path.join(wsAbs, 'AGENTS.md')
       : path.join(base, 'rules', safeName + '.md');
     manifestDir = base;
     manifestFile = 'rules.json';
   } else {
     const base = path.join(home, '.dsh', 'config');
     target = (safeName === 'AGENTS' || safeName === 'GEMINI')
-      ? path.join(home, '.dsh', safeName + '.md')
+      ? path.join(home, '.dsh', 'AGENTS.md')
       : path.join(base, 'rules', safeName + '.md');
     manifestDir = base;
     manifestFile = 'rules.json';
@@ -3629,25 +4241,35 @@ const tmp = target + '.tmp.' + process.pid + '.' + Date.now();
 fs.writeFileSync(tmp, content, 'utf8');
 fs.renameSync(tmp, target);
 
-if (enabled !== null && manifestDir && manifestFile) {
+let effectiveEnabled = enabled;
+if (manifestDir && manifestFile) {
   const mf = path.join(manifestDir, manifestFile);
   let cfg = {};
   try { if (fs.existsSync(mf)) cfg = JSON.parse(fs.readFileSync(mf, 'utf8')); } catch {}
   const exc = new Set(Array.isArray(cfg.exclude) ? cfg.exclude.map(String) : []);
-  if (enabled) exc.delete(safeName);
+  if (effectiveEnabled === null) {
+    if (fmEnabled !== null) effectiveEnabled = fmEnabled;
+    else effectiveEnabled = !exc.has(manifestKey);
+  }
+  if (effectiveEnabled) exc.delete(manifestKey);
+  else exc.add(manifestKey);
+  if (effectiveEnabled) exc.delete(safeName);
   else exc.add(safeName);
   cfg.exclude = Array.from(exc);
   fs.mkdirSync(manifestDir, { recursive: true });
   fs.writeFileSync(mf, JSON.stringify(cfg, null, 2) + '\\n', 'utf8');
 }
-process.stdout.write(JSON.stringify({ path: target }));
+if (effectiveEnabled === null) effectiveEnabled = true;
+process.stdout.write(JSON.stringify({ path: target, enabled: effectiveEnabled }));
 `;
   const cmd =
     host.kind === 'local'
       ? 'node -'
       : 'export PATH="$HOME/.local/bin:/usr/local/bin:/usr/bin:/bin:$PATH"; node -';
   const { stdout } = await executor.runShell(host, cmd, { stdin: script, timeoutMs: 8000 });
-  const res = JSON.parse(stdout || '{}') as { path?: string };
+  const res = JSON.parse(stdout || '{}') as { path?: string; enabled?: boolean };
+  const effectiveEnabled =
+    typeof res.enabled === 'boolean' ? res.enabled : input.enabled ?? true;
   return {
     id: `${scope}:${safeName}`,
     name: safeName,
@@ -3655,7 +4277,7 @@ process.stdout.write(JSON.stringify({ path: target }));
     hostId: host.id,
     path: res.path || safeName,
     content: input.content,
-    enabled: input.enabled ?? true,
+    enabled: effectiveEnabled,
   } as CustomizationItem;
 }
 
@@ -3961,6 +4583,26 @@ try {
 if (!root.hooks || typeof root.hooks !== 'object' || Array.isArray(root.hooks)) root.hooks = {};
 
 const targetId = ${JSON.stringify(hookId)};
+let prevName = '';
+let prevMatcher = '';
+for (const evKey of Object.keys(root.hooks)) {
+  const arr = root.hooks[evKey];
+  if (!Array.isArray(arr)) continue;
+  for (const grp of arr) {
+    if (!grp || typeof grp !== 'object') continue;
+    if (Array.isArray(grp.hooks)) {
+      for (const h of grp.hooks) {
+        if (h && h.id === targetId) {
+          if (typeof h.name === 'string' && h.name) prevName = h.name;
+          if (typeof grp.matcher === 'string' && grp.matcher) prevMatcher = grp.matcher;
+        }
+      }
+    } else if (grp.id === targetId) {
+      if (typeof grp.name === 'string' && grp.name) prevName = grp.name;
+      if (typeof grp.matcher === 'string' && grp.matcher) prevMatcher = grp.matcher;
+    }
+  }
+}
 // Remove existing entry with same id across all events before upserting
 for (const evKey of Object.keys(root.hooks)) {
   if (!Array.isArray(root.hooks[evKey])) continue;
@@ -3976,16 +4618,22 @@ for (const evKey of Object.keys(root.hooks)) {
 
 const ev = ${JSON.stringify(event)};
 if (!Array.isArray(root.hooks[ev])) root.hooks[ev] = [];
+const inputName = ${JSON.stringify(input.name || '')};
+const inputMatcher = ${JSON.stringify(input.matcher || '')};
+const inputTimeout = ${typeof input.timeout === 'number' ? input.timeout : 'null'};
+const inputEnabled = ${input.enabled !== false};
+const finalName = inputName || prevName;
+const finalMatcher = inputMatcher || prevMatcher;
 const hookObj = {
   id: targetId,
   type: 'command',
   command: ${JSON.stringify(command)},
-  enabled: ${input.enabled !== false},
-  ...(${JSON.stringify(input.name || '')} ? { name: ${JSON.stringify(input.name || '')} } : {}),
-  ...(${typeof input.timeout === 'number' ? input.timeout : 'null'} !== null ? { timeout: ${typeof input.timeout === 'number' ? input.timeout : 0} } : {}),
+  enabled: inputEnabled,
+  ...(finalName ? { name: finalName } : {}),
+  ...(inputTimeout !== null ? { timeout: inputTimeout } : {}),
 };
 root.hooks[ev].push({
-  ...(${JSON.stringify(input.matcher || '')} ? { matcher: ${JSON.stringify(input.matcher || '')} } : {}),
+  ...(finalMatcher ? { matcher: finalMatcher } : {}),
   hooks: [hookObj],
 });
 
@@ -4066,4 +4714,3 @@ fs.writeFileSync(fp, JSON.stringify(root, null, 2) + '\\n', 'utf8');
   await executor.runShell(host, cmd, { stdin: script, timeoutMs: 8000 }).catch(() => undefined);
   return listHooks(executor, host, input.workspace, localHomeDir);
 }
-

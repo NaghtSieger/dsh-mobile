@@ -165,8 +165,8 @@ const AppShell: React.FC = () => {
   const resolvedTheme = useMemo<ConcreteTheme>(() => {
     if (rawTheme === 'system') {
       return systemPrefersLight
-        ? prefs.lightColorScheme || settings.lightColorScheme || 'dsh-light'
-        : prefs.darkColorScheme || settings.darkColorScheme || 'dsh-dark';
+        ? prefs.lightColorScheme || settings.lightColorScheme || 'archive'
+        : prefs.darkColorScheme || settings.darkColorScheme || 'terminal';
     }
     if (rawTheme === 'archive' || rawTheme === 'dsh-dark' || rawTheme === 'dsh-light' || rawTheme === 'terminal') {
       return rawTheme;
@@ -212,7 +212,7 @@ const AppShell: React.FC = () => {
     if (!('serviceWorker' in navigator)) return;
     const syncAuth = () => {
       navigator.serviceWorker.controller?.postMessage({
-        type: 'agy_sw_auth',
+        type: 'dsh_sw_auth',
         serverUrl: conn.serverUrl,
         token: conn.token,
       });
@@ -221,7 +221,7 @@ const AppShell: React.FC = () => {
     navigator.serviceWorker.ready
       .then((reg) => {
         reg.active?.postMessage({
-          type: 'agy_sw_auth',
+          type: 'dsh_sw_auth',
           serverUrl: conn.serverUrl,
           token: conn.token,
         });
@@ -412,6 +412,7 @@ const AppShell: React.FC = () => {
         metaKey: e.metaKey,
         ctrlKey: e.ctrlKey,
         shiftKey: e.shiftKey,
+        altKey: e.altKey,
       });
       if (!action) return;
 
@@ -451,7 +452,7 @@ const AppShell: React.FC = () => {
     updateSession,
   ]);
 
-  // Custom event bridge for <plugin-card> & sidecar pills (ECO-PLUG-02)
+  // Custom event bridge for <plugin-card> pills (ECO-PLUG-02)
   useEffect(() => {
     const onOpenCust = (ev: Event) => {
       const dir = (ev as CustomEvent<{ dir?: string }>).detail?.dir || '';
@@ -471,7 +472,7 @@ const AppShell: React.FC = () => {
     };
   }, [activeSession?.hostId, installPlugin, openAppLink]);
 
-  // Global link interceptor: unified via openAppLink (file://, conversation://, sidecar://, customization://, #fragment, localhost & external)
+  // Global link interceptor: unified via openAppLink (file://, conversation://, customization://, #fragment, localhost & external)
   useEffect(() => {
     const onClick = (e: MouseEvent) => {
       const target = e.target as HTMLElement | null;
@@ -483,8 +484,8 @@ const AppShell: React.FC = () => {
       const isAppDeepLink =
         /^file:\/\//i.test(href) ||
         /^conversation:\/\//i.test(href) ||
-        /^sidecar:\/\//i.test(href) ||
-        /^customization:\/\//i.test(href);
+        /^customization:\/\//i.test(href) ||
+        /^(?:dshmobile|agymobile):\/\//i.test(href);
 
       const handled = openAppLink(href, {
         label: anchor.textContent?.trim() || undefined,
@@ -536,9 +537,9 @@ const AppShell: React.FC = () => {
               {!browserOnline
                 ? '网络已断开 · 当前为离线缓存浏览模式'
                 : wsStatus === 'connecting'
-                  ? '正在重连 AGY 实时同步通道...'
+                  ? '正在重连 ENDLINK 实时同步通道...'
                   : wsStatus === 'disconnected'
-                    ? lastError || 'AGY 实时连接已中断 · 正在等待重连'
+                    ? lastError || 'ENDLINK 实时连接已中断 · 正在等待重连'
                     : lastError}
             </span>
           </div>

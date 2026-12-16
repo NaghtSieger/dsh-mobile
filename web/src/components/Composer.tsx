@@ -73,7 +73,6 @@ interface ComposerProps {
   draftModel?: string;
   draftThoughtLevel?: string;
   draftMode?: string;
-  globalTurbo?: boolean;
   disabled?: boolean;
   onSend: (text: string, images: ImageAttachment[], attachments?: FileAttachment[]) => Promise<void>;
   onCancel: () => Promise<void>;
@@ -105,10 +104,10 @@ interface SessionComposerDraft {
 }
 
 const CLIENT_SLASH_COMMANDS: SlashCommandItem[] = [
-  { name: '/plan', description: '切换到 Plan 规划模式或制定计划', inputHint: '[task]', source: 'builtin' },
+  { name: '/plan', description: '进入或退出 DSH 计划模式（转发 DSH /plan）', inputHint: '[task]', source: 'builtin' },
   { name: '/btw', description: '打开旁白追问面板 (继承上下文与只读工具)', inputHint: '<question>', source: 'builtin' },
-  { name: '/compact', description: '立即压缩当前会话上下文窗口', source: 'builtin' },
-  { name: '/swarm', description: '多智能体并行协作黑板 (Preview & Quota Heavy)', inputHint: '[goal]', source: 'builtin' },
+  { name: '/compact', description: '立即压缩当前会话上下文窗口（转发 DSH /compact）', source: 'builtin' },
+  { name: '/subagents', description: 'DSH 子代理面板（转发 DSH /subagents）', inputHint: '[list|open]', source: 'builtin' },
   { name: '/model', description: '切换模型或打开模型选择面板', inputHint: '[model-id]', source: 'builtin' },
   { name: '/effort', description: '切换思考强度 (low|medium|high|xhigh|max)', inputHint: '<level>', source: 'builtin' },
   { name: '/thinking', description: '开启或关闭实时推理过程展开 (/thinking on|off)', inputHint: '[on|off]', source: 'builtin' },
@@ -118,11 +117,11 @@ const CLIENT_SLASH_COMMANDS: SlashCommandItem[] = [
   { name: '/fork', description: '配置并分叉当前会话 (All / Digest / Turn / Worktree)', source: 'builtin' },
   { name: '/rewind', description: '回退对话或同时回退工作区文件检查点', source: 'builtin' },
   { name: '/rename', description: '重命名当前会话与编辑标签', inputHint: '[new-title]', source: 'builtin' },
-  { name: '/add-dir', description: '向当前会话动态追加工作区目录 (--add-dir)', inputHint: '<dir-path>', source: 'builtin' },
+  { name: '/add-dir', description: '向当前会话动态追加工作区目录', inputHint: '<dir-path>', source: 'builtin' },
   { name: '/projects', description: '管理与切换多目录项目', source: 'builtin' },
   { name: '/plugin', description: '打开插件市场与已安装插件管理', source: 'builtin' },
   { name: '/skills', description: '打开 Skills / Rules / Subagents / Hooks 定制中心', source: 'builtin' },
-  { name: '/agents', description: '管理自定义 Agent 角色或切换 --agent', source: 'builtin' },
+  { name: '/agents', description: '管理 Agent 预设与子代理角色', source: 'builtin' },
   { name: '/mcp', description: '管理 MCP 服务器与 MCP App 视图', source: 'builtin' },
   { name: '/automation', description: '打开定时自动化任务配置', source: 'builtin' },
   { name: '/schedule', description: '创建周期或一次性计划任务', inputHint: '[schedule-prompt]', source: 'builtin' },
@@ -131,21 +130,11 @@ const CLIENT_SLASH_COMMANDS: SlashCommandItem[] = [
   { name: '/tasks', description: '查看后台运行命令与 Schedule 计时器', source: 'builtin' },
   { name: '/overview', description: '打开当前会话全局概览 (制品/变更/子代理/任务)', source: 'builtin' },
   { name: '/context', description: '查看上下文窗口 Token 明细与自动压缩阈值', source: 'builtin' },
-  { name: '/usage', description: '查看订阅配额重置倒计时与 AI Credits', source: 'builtin' },
+  { name: '/usage', description: '查看 DSH 账号与用量', source: 'builtin' },
   { name: '/permissions', description: '配置执行权限与 Allow/Ask/Deny 规则', source: 'builtin' },
-  { name: '/theme', description: '切换主题 (terminal | archive | agy-dark | agy-light | system)', inputHint: '[theme]', source: 'builtin' },
+  { name: '/theme', description: '切换主题 (terminal | archive | dsh-dark | dsh-light | system)', inputHint: '[theme]', source: 'builtin' },
   { name: '/help', description: '查看全部键盘快捷键与操作说明', source: 'builtin' },
 ];
-
-const MODE_CYCLE_ORDER = ['default', 'accept-edits', 'auto', 'plan'];
-
-const MODE_DISPLAY_LABELS: Record<string, string> = {
-  default: 'Default',
-  'accept-edits': 'Accept Edits',
-  auto: 'Auto',
-  plan: 'Plan',
-  turbo: '⚡ Turbo',
-};
 
 const MENTION_CATEGORIES: Array<{ id: 'all' | ExtendedMentionKind; label: string }> = [
   { id: 'all', label: '全部' },
@@ -173,7 +162,6 @@ export const Composer: React.FC<ComposerProps> = ({
   draftModel,
   draftThoughtLevel,
   draftMode,
-  globalTurbo,
   disabled,
   onSend,
   onCancel,
@@ -195,12 +183,12 @@ export const Composer: React.FC<ComposerProps> = ({
     swarmBySession,
     settings,
     prefs,
+    permissionPresets,
     setTheme,
     updatePrefs,
     updateSettings,
     setDraftModel,
     setDraftThoughtLevel,
-    setDraftMode,
     composerPendingInsert,
     clearComposerInsert,
     pendingMcpContexts,
@@ -250,6 +238,8 @@ export const Composer: React.FC<ComposerProps> = ({
   const [attachMenuOpen, setAttachMenuOpen] = useState(false);
   const attachBtnRef = useRef<HTMLDivElement | null>(null);
   const attachMenuRef = useRef<HTMLDivElement | null>(null);
+  const quickPickerBtnRef = useRef<HTMLButtonElement | null>(null);
+  const quickPickerRef = useRef<HTMLDivElement | null>(null);
 
   // Quick-start inline workspace / project switcher state (CHAT-01)
   const [quickPickerOpen, setQuickPickerOpen] = useState(false);
@@ -610,22 +600,6 @@ export const Composer: React.FC<ComposerProps> = ({
     el.style.height = `${Math.min(136, Math.max(30, el.scrollHeight))}px`;
   }, [text]);
 
-  // Global Shift+Tab mode cycling & Ctrl+M voice dictation when Composer is mounted (CHAT-15, CHAT-17)
-  const cycleExecutionMode = useCallback(async () => {
-    const cur = session?.mode || draftMode || settings.defaultMode || 'default';
-    const curIdx = MODE_CYCLE_ORDER.indexOf(cur);
-    const nextMode = MODE_CYCLE_ORDER[(curIdx + 1) % MODE_CYCLE_ORDER.length];
-    setDraftMode(nextMode);
-    if (session) {
-      await updateSession(session.id, { mode: nextMode });
-    } else {
-      onToast(`模式已切换: ${MODE_DISPLAY_LABELS[nextMode] || nextMode}`);
-    }
-    if (nextMode === 'auto' && !settings.enableTerminalSandbox) {
-      onToast('Auto 模式提示：当前未开启 --sandbox 终端沙箱', 'warning');
-    }
-  }, [session, draftMode, settings.defaultMode, settings.enableTerminalSandbox, setDraftMode, updateSession, onToast]);
-
   const insertDictatedTranscript = useCallback((chunk: string) => {
     if (!chunk.trim()) return;
     const el = textareaRef.current;
@@ -784,47 +758,51 @@ export const Composer: React.FC<ComposerProps> = ({
         setAttachMenuOpen(false);
       }
     };
+    const onKeyDown = (ev: KeyboardEvent) => {
+      if (ev.key === 'Escape') setAttachMenuOpen(false);
+    };
     document.addEventListener('mousedown', onPointerDown);
-    return () => document.removeEventListener('mousedown', onPointerDown);
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', onPointerDown);
+      window.removeEventListener('keydown', onKeyDown);
+    };
   }, [attachMenuOpen]);
 
-  // Subscribe to global agy:toggle-dictation (Ctrl+M) & agy:cycle-mode (Shift+Tab) across all engines
+  useEffect(() => {
+    if (!quickPickerOpen) return;
+    const onPointerDown = (ev: MouseEvent) => {
+      const target = ev.target as Node;
+      if (
+        quickPickerRef.current &&
+        !quickPickerRef.current.contains(target) &&
+        (!quickPickerBtnRef.current || !quickPickerBtnRef.current.contains(target))
+      ) {
+        setQuickPickerOpen(false);
+      }
+    };
+    const onKeyDown = (ev: KeyboardEvent) => {
+      if (ev.key === 'Escape') setQuickPickerOpen(false);
+    };
+    document.addEventListener('mousedown', onPointerDown);
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', onPointerDown);
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [quickPickerOpen]);
+
+  // Subscribe to global agy:toggle-dictation (Ctrl+M) across all engines
   useEffect(() => {
     const onToggleDictation = () => {
       if (!canInteract || transcribing) return;
       handleToggleVoice();
     };
-    const onCycleMode = (ev: Event) => {
-      const detail = (ev as CustomEvent<{ mode?: string }>).detail;
-      if (detail?.mode) {
-        if (session && session.engine !== 'dsh-live' && session.engine !== 'dsh-peer') {
-          void updateSession(session.id, { mode: detail.mode });
-        } else if (!session) {
-          onToast(`模式已切换: ${MODE_DISPLAY_LABELS[detail.mode] || detail.mode}`);
-        }
-        if (detail.mode === 'auto' && !settings.enableTerminalSandbox) {
-          onToast('Auto 模式提示：当前未开启 --sandbox 终端沙箱', 'warning');
-        }
-        return;
-      }
-      void cycleExecutionMode();
-    };
     window.addEventListener('agy:toggle-dictation', onToggleDictation);
-    window.addEventListener('agy:cycle-mode', onCycleMode);
     return () => {
       window.removeEventListener('agy:toggle-dictation', onToggleDictation);
-      window.removeEventListener('agy:cycle-mode', onCycleMode);
     };
-  }, [
-    canInteract,
-    transcribing,
-    handleToggleVoice,
-    session,
-    updateSession,
-    settings.enableTerminalSandbox,
-    onToast,
-    cycleExecutionMode,
-  ]);
+  }, [canInteract, transcribing, handleToggleVoice]);
 
   const processMixedFiles = async (files: File[]) => {
     const oversized = files.find((f) => f.size > MAX_ATTACHMENT_BYTES);
@@ -967,21 +945,25 @@ export const Composer: React.FC<ComposerProps> = ({
       const lv = arg.toLowerCase();
       if (['low', 'medium', 'high', 'xhigh', 'max'].includes(lv)) {
         setDraftThoughtLevel(lv);
-        if (session) await updateSession(session.id, { thoughtLevel: lv });
-        else onToast(`思考强度已设为: ${formatThoughtLevelLabel(lv)}`);
+        if (session) {
+          // DSH only applies reasoning effort together with an explicit model selection.
+          const currentModel =
+            (session.model && session.model !== 'default' ? session.model : '') ||
+            draftModel ||
+            settings.defaultModel ||
+            models[0]?.id ||
+            '';
+          await updateSession(session.id, {
+            ...(currentModel ? { model: currentModel } : {}),
+            thoughtLevel: lv,
+          });
+          onToast(`思考强度已设为: ${formatThoughtLevelLabel(lv)}`);
+        } else {
+          onToast(`思考强度已设为: ${formatThoughtLevelLabel(lv)}`);
+        }
         return true;
       }
       onOpenModelSheet();
-      return true;
-    }
-    if (cmd === '/plan' && !arg) {
-      setDraftMode('plan');
-      if (session) await updateSession(session.id, { mode: 'plan' });
-      else onToast('已切换至 Plan 模式');
-      return true;
-    }
-    if (cmd === '/compact' && !arg && onCompactSession) {
-      onCompactSession();
       return true;
     }
     if (cmd === '/plugin' || cmd === '/plugins' || cmd === '/mcp') {
@@ -1025,7 +1007,8 @@ export const Composer: React.FC<ComposerProps> = ({
     }
     if (cmd === '/theme') {
       const validThemes: ThemeMode[] = ['terminal', 'archive', 'dsh-dark', 'dsh-light', 'system'];
-      const currIdx = validThemes.indexOf(prefs.theme);
+      const currentTheme = prefs.theme || settings.theme || 'terminal';
+      const currIdx = validThemes.indexOf(currentTheme);
       const next = validThemes.includes(arg as ThemeMode)
         ? (arg as ThemeMode)
         : validThemes[(currIdx + 1) % validThemes.length];
@@ -1062,15 +1045,19 @@ export const Composer: React.FC<ComposerProps> = ({
         await updateSession(session.id, { title: arg });
       } else if (onOpenRenameModal) {
         onOpenRenameModal();
+      } else {
+        onToast('请先进入一个会话再重命名', 'info');
       }
       return true;
     }
     if (cmd === '/fork') {
       if (onOpenForkSheet) onOpenForkSheet();
+      else onToast('请先进入一个会话再使用 /fork', 'info');
       return true;
     }
     if (cmd === '/rewind') {
       if (onOpenRewindSheet) onOpenRewindSheet();
+      else onToast('请先进入一个会话再使用 /rewind', 'info');
       return true;
     }
     if (cmd === '/add-dir' && arg && session) {
@@ -1153,6 +1140,18 @@ export const Composer: React.FC<ComposerProps> = ({
       return;
     }
 
+    // Never turn a session-scoped DSH slash command into a brand-new quick-start session.
+    if (
+      !session &&
+      expandedText.startsWith('/') &&
+      !expandedText.startsWith('//') &&
+      images.length === 0 &&
+      attachments.length === 0
+    ) {
+      onToast('请先进入一个会话再使用斜杠指令', 'info');
+      return;
+    }
+
     setSending(true);
     setSlashOpen(false);
     setMentionForced(false);
@@ -1182,7 +1181,7 @@ export const Composer: React.FC<ComposerProps> = ({
             bypassQueue: true,
           });
           if (pendingMcpContexts.length) clearMcpContexts();
-          onToast('已越过队列立即发送 (Alt+M)');
+          onToast('已越过队列立即发送');
           return;
         }
         if (strategy === 'send_immediately') {
@@ -1193,7 +1192,7 @@ export const Composer: React.FC<ComposerProps> = ({
             mcpContexts: pendingMcpContexts.length ? pendingMcpContexts : undefined,
           });
           if (pendingMcpContexts.length) clearMcpContexts();
-          onToast('已加入待发送队列 (Alt+M)');
+          onToast('已加入待发送队列');
           return;
         }
       }
@@ -1295,7 +1294,7 @@ export const Composer: React.FC<ComposerProps> = ({
           (t.status === 'running' || t.subagentStatus === 'working'),
       ).length;
     if (runningSubagents > 0) {
-      parts.push(`${runningSubagents} subagent${runningSubagents > 1 ? 's' : ''}`);
+      parts.push(`${runningSubagents} 个子代理`);
     }
     const activeNonDaemonTasks = (tasksBySession[session.id] || []).filter(
       (t) => t.status === 'running' && !t.isDaemon && t.kind !== 'daemon',
@@ -1312,24 +1311,29 @@ export const Composer: React.FC<ComposerProps> = ({
       const extra = activeNonDaemonTasks.length > 2 ? ` +${activeNonDaemonTasks.length - 2}` : '';
       parts.push(`${named}${extra}`);
     }
-    return parts.length > 0 ? `Waiting on ${parts.join(' · ')}` : '';
+    return parts.length > 0 ? `等待 ${parts.join(' · ')}` : '';
   }, [session, tasksBySession]);
 
-  const displayedModel = session?.model && session.model !== 'Antigravity' ? session.model : draftModel;
+  const displayedModel =
+    session?.model && session.model !== 'default' ? session.model : draftModel;
   const compactModel = displayedModel ? formatCompactModelLabel(displayedModel) : '选择模型';
   const compactModelBase = compactModel.replace(/-(?:Max|XH|H|M|L|Min)$/, '');
   const displayedEffort =
     session?.thoughtLevel ||
     session?.configOptions?.find((o) => o.id === 'thought_level')?.currentValue ||
     draftThoughtLevel;
-  const activeModeId =
-    Boolean(globalTurbo) && !(session?.mode || draftMode)
-      ? 'turbo'
-      : session?.mode || draftMode || settings.defaultMode || 'default';
-  const isTurboActive = activeModeId === 'turbo' || Boolean(globalTurbo);
-  const modeBadgeText = isTurboActive
-    ? '⚡ Turbo'
-    : MODE_DISPLAY_LABELS[activeModeId] || activeModeId;
+  const planActive = Boolean(session?.planMode?.active);
+  const planAwaitingReview = Boolean(session?.planMode?.awaitingReview);
+  const activePermissionPreset =
+    permissionPresets.find((p) => p.id === session?.permissionPresetId) ||
+    permissionPresets.find((p) => p.active);
+  const permissionLabel =
+    activePermissionPreset?.name || session?.permissionPresetId || '';
+  const dshStatusLabel = planActive
+    ? planAwaitingReview
+      ? 'Plan · 待评审'
+      : 'Plan'
+    : permissionLabel || '默认权限';
 
   const hasPayload = Boolean(
     text.trim() ||
@@ -1389,10 +1393,11 @@ export const Composer: React.FC<ComposerProps> = ({
       {allowQuickStart && !session && (
         <div className="mb-1.5 flex items-center justify-between gap-1.5 relative">
           <button
+            ref={quickPickerBtnRef}
             type="button"
             onClick={() => setQuickPickerOpen((v) => !v)}
             aria-label="选择快速启动项目或工作区"
-            className="g-card g-press h-7 px-2.5 rounded-full flex items-center gap-1.5 text-[11px] font-mono g-ink-1 border g-rule-2 max-w-[75%]"
+            className="g-card g-press min-h-[34px] px-2.5 rounded-full flex items-center gap-1.5 text-[11px] font-mono g-ink-1 border g-rule-2 max-w-[75%]"
           >
             <IconFolder className="w-3 h-3 g-cyan shrink-0" />
             <span className="truncate">
@@ -1406,20 +1411,26 @@ export const Composer: React.FC<ComposerProps> = ({
           <button
             type="button"
             onClick={() => setOverlay('new-session')}
-            className="g-ghost h-7 px-2 rounded-full text-[10.5px] font-mono g-cyan flex items-center gap-1 shrink-0"
+            className="g-ghost min-h-[34px] px-2 rounded-full text-[10.5px] font-mono g-cyan flex items-center gap-1 shrink-0"
           >
             <IconPlus className="w-3 h-3" />
             <span>多目录 / 克隆</span>
           </button>
 
           {quickPickerOpen && (
-            <div className="absolute left-0 bottom-full mb-1.5 w-72 max-w-[90vw] g-sheet border g-rule-2 rounded-[14px] p-2.5 space-y-2 shadow-2xl z-30 anim-sheet">
+            <div
+              ref={quickPickerRef}
+              role="dialog"
+              aria-label="选择快速启动环境"
+              className="absolute left-0 bottom-full mb-1.5 w-72 max-w-[90vw] max-h-[60dvh] overflow-y-auto g-sheet border g-rule-2 rounded-[14px] p-2.5 space-y-2 shadow-2xl z-30 anim-sheet"
+            >
               <div className="flex items-center justify-between text-[10.5px] font-mono g-ink-3">
                 <span>选择环境 · 项目 · 工作区</span>
                 <button
                   type="button"
                   onClick={() => setQuickPickerOpen(false)}
-                  className="g-ghost w-6 h-6 flex items-center justify-center"
+                  aria-label="关闭快速启动选择器"
+                  className="g-ghost min-w-[34px] min-h-[34px] flex items-center justify-center"
                 >
                   <IconClose className="w-3 h-3" />
                 </button>
@@ -1489,7 +1500,7 @@ export const Composer: React.FC<ComposerProps> = ({
               待发送队列 ({queuedMessages.length})
               {waitingOnLabel ? ` · ${waitingOnLabel}` : ''}
             </span>
-            <span className="g-ink-3 shrink-0">↑键取回 · Alt+M 立即发</span>
+            <span className="g-ink-3 shrink-0 hidden sm:inline">↑键取回 · Alt+M 立即发</span>
           </div>
           {queuedMessages.map((q, qIdx) => (
             <div
@@ -1523,6 +1534,7 @@ export const Composer: React.FC<ComposerProps> = ({
                     />
                     <button
                       type="button"
+                      aria-label="保存队列消息"
                       onClick={() => {
                         void updateQueuedPrompt(session.id, q.id, editingQueueText, {
                           images: editingQueueImages,
@@ -1530,7 +1542,7 @@ export const Composer: React.FC<ComposerProps> = ({
                         });
                         setEditingQueueId(null);
                       }}
-                      className="g-ghost h-7 px-2 text-[11px] g-cyan"
+                      className="g-ghost min-w-[34px] min-h-[34px] px-2 text-[11px] g-cyan"
                     >
                       <IconCheck className="w-3 h-3" />
                     </button>
@@ -1546,10 +1558,11 @@ export const Composer: React.FC<ComposerProps> = ({
                           <span>{img.name || `图片#${ii + 1}`}</span>
                           <button
                             type="button"
+                            aria-label={`移除队列图片 ${img.name || ii + 1}`}
                             onClick={() =>
                               setEditingQueueImages((prev) => prev.filter((_, idx) => idx !== ii))
                             }
-                            className="text-rose-400"
+                            className="min-w-[34px] min-h-[34px] text-rose-400"
                           >
                             ×
                           </button>
@@ -1564,10 +1577,11 @@ export const Composer: React.FC<ComposerProps> = ({
                           <span>{att.name}</span>
                           <button
                             type="button"
+                            aria-label={`移除队列附件 ${att.name}`}
                             onClick={() =>
                               setEditingQueueAttachments((prev) => prev.filter((_, idx) => idx !== ai))
                             }
-                            className="text-rose-400"
+                            className="min-w-[34px] min-h-[34px] text-rose-400"
                           >
                             ×
                           </button>
@@ -1613,7 +1627,7 @@ export const Composer: React.FC<ComposerProps> = ({
                         disabled={qIdx === 0}
                         aria-label="队列上移"
                         onClick={() => void handleMoveQueueItem(q.id, 'up')}
-                        className="g-ghost w-5 h-6 text-[10px] font-mono disabled:opacity-30"
+                        className="g-ghost min-w-[34px] min-h-[34px] text-[10px] font-mono disabled:opacity-30"
                       >
                         ↑
                       </button>
@@ -1622,7 +1636,7 @@ export const Composer: React.FC<ComposerProps> = ({
                         disabled={qIdx === queuedMessages.length - 1}
                         aria-label="队列下移"
                         onClick={() => void handleMoveQueueItem(q.id, 'down')}
-                        className="g-ghost w-5 h-6 text-[10px] font-mono disabled:opacity-30"
+                        className="g-ghost min-w-[34px] min-h-[34px] text-[10px] font-mono disabled:opacity-30"
                       >
                         ↓
                       </button>
@@ -1633,7 +1647,7 @@ export const Composer: React.FC<ComposerProps> = ({
                     type="button"
                     title="插队引导当前运行回合 (DSH Steer)"
                     onClick={() => void steerQueuedPrompt(session.id, q.id)}
-                    className="g-ghost h-6 px-1.5 text-[10px] font-mono g-ochre shrink-0"
+                    className="g-ghost min-h-[34px] px-2 text-[10px] font-mono g-ochre shrink-0"
                   >
                     引导
                   </button>
@@ -1641,7 +1655,7 @@ export const Composer: React.FC<ComposerProps> = ({
                     type="button"
                     title="立即发送"
                     onClick={() => void sendQueuedNow(session.id, q.id)}
-                    className="g-ghost h-6 px-1.5 text-[10px] font-mono g-cyan shrink-0"
+                    className="g-ghost min-h-[34px] px-2 text-[10px] font-mono g-cyan shrink-0"
                   >
                     立即发
                   </button>
@@ -1654,7 +1668,8 @@ export const Composer: React.FC<ComposerProps> = ({
                       setEditingQueueImages(q.images || []);
                       setEditingQueueAttachments(q.attachments || []);
                     }}
-                    className="g-ghost w-6 h-6 flex items-center justify-center g-ink-3 shrink-0"
+                    aria-label="编辑队列消息"
+                    className="g-ghost min-w-[34px] min-h-[34px] flex items-center justify-center g-ink-3 shrink-0"
                   >
                     <IconEdit className="w-3 h-3" />
                   </button>
@@ -1662,7 +1677,8 @@ export const Composer: React.FC<ComposerProps> = ({
                     type="button"
                     title="移除队列消息"
                     onClick={() => void deleteQueuedPrompt(session.id, q.id)}
-                    className="g-ghost w-6 h-6 flex items-center justify-center text-rose-400 shrink-0"
+                    aria-label="移除队列消息"
+                    className="g-ghost min-w-[34px] min-h-[34px] flex items-center justify-center text-rose-400 shrink-0"
                   >
                     <IconTrash className="w-3 h-3" />
                   </button>
@@ -1697,7 +1713,7 @@ export const Composer: React.FC<ComposerProps> = ({
                   dictationLang: e.target.value as 'auto' | 'zh-CN' | 'en-US' | 'ja-JP',
                 })
               }
-              className="no-ios-zoom h-6 px-1.5 r-xs bg-[var(--g-glass-card-2)] border g-rule text-[10.5px] font-mono g-ink-2 outline-none shrink-0"
+              className="no-ios-zoom min-h-[34px] px-2 r-xs bg-[var(--g-glass-card-2)] border g-rule text-[10.5px] font-mono g-ink-2 outline-none shrink-0"
             >
               <option value="auto">Auto</option>
               <option value="zh-CN">中文</option>
@@ -1708,7 +1724,7 @@ export const Composer: React.FC<ComposerProps> = ({
               <button
                 type="button"
                 onClick={handleToggleVoice}
-                className="g-ghost px-2 h-6 text-[10.5px] font-mono text-rose-400 shrink-0"
+                className="g-ghost px-2 min-h-[34px] text-[10.5px] font-mono text-rose-400 shrink-0"
               >
                 停止
               </button>
@@ -1717,7 +1733,7 @@ export const Composer: React.FC<ComposerProps> = ({
               <button
                 type="button"
                 onClick={handleToggleVoice}
-                className="g-ghost px-2 h-6 text-[11px] font-mono g-cyan shrink-0"
+                className="g-ghost px-2 min-h-[34px] text-[11px] font-mono g-cyan shrink-0"
               >
                 重试
               </button>
@@ -1732,7 +1748,10 @@ export const Composer: React.FC<ComposerProps> = ({
           <div className="px-3 py-1.5 border-b g-rule flex items-center justify-between text-[10px] font-mono g-ink-3">
             <span className="flex items-center gap-1.5">
               <span className="prts-inv">@</span>
-              <span>引用上下文 (#L10-20 行号支持 · Tab 补全) · {mentionOptions.length}</span>
+              <span>
+                引用上下文 (#L10-20 行号支持
+                <span className="hidden sm:inline"> · Tab 补全</span>) · {mentionOptions.length}
+              </span>
             </span>
             <button
               type="button"
@@ -1741,7 +1760,7 @@ export const Composer: React.FC<ComposerProps> = ({
                 setMentionForced(false);
                 setMentionDismissed(true);
               }}
-              className="g-ghost w-7 h-7 rounded-lg flex items-center justify-center"
+              className="g-ghost min-w-[34px] min-h-[34px] rounded-lg flex items-center justify-center"
             >
               <IconClose className="w-3.5 h-3.5" />
             </button>
@@ -1752,7 +1771,7 @@ export const Composer: React.FC<ComposerProps> = ({
                 key={cat.id}
                 type="button"
                 onClick={() => setMentionCategory(cat.id)}
-                className={`h-6 px-2 rounded-full text-[10.5px] font-mono shrink-0 border ${
+                className={`min-h-[34px] px-2.5 rounded-full text-[10.5px] font-mono shrink-0 border ${
                   mentionCategory === cat.id
                     ? 'border-[var(--g-cyan-ring)] bg-[var(--g-cyan-soft)] g-cyan font-semibold'
                     : 'border-transparent g-ink-3'
@@ -1799,9 +1818,11 @@ export const Composer: React.FC<ComposerProps> = ({
               <span className="prts-inv">CMD</span>
               <span>
                 斜杠指令 · {filteredCommands.length}
-                {slashMatch && slashMatch.stackedCommands.length > 0
-                  ? ` (已叠加: ${slashMatch.stackedCommands.join(' ')})`
-                  : ' · Tab 补全'}
+                {slashMatch && slashMatch.stackedCommands.length > 0 ? (
+                  ` (已叠加: ${slashMatch.stackedCommands.join(' ')})`
+                ) : (
+                  <span className="hidden sm:inline"> · Tab 补全</span>
+                )}
               </span>
             </span>
             <button
@@ -1811,7 +1832,7 @@ export const Composer: React.FC<ComposerProps> = ({
                 setSlashOpen(false);
                 if (slashQuery !== null) setSlashDismissedQuery(slashQuery);
               }}
-              className="g-ghost w-7 h-7 rounded-lg flex items-center justify-center"
+              className="g-ghost min-w-[34px] min-h-[34px] rounded-lg flex items-center justify-center"
             >
               <IconClose className="w-3.5 h-3.5" />
             </button>
@@ -1884,7 +1905,7 @@ export const Composer: React.FC<ComposerProps> = ({
                 <button
                   type="button"
                   onClick={() => setImages((prev) => prev.filter((_, idx) => idx !== i))}
-                  className="absolute top-0 right-0 w-6 h-6 bg-black/80 text-white flex items-center justify-center"
+                  className="absolute top-0 right-0 min-w-[34px] min-h-[34px] bg-black/80 text-white flex items-center justify-center"
                   title="移除图片"
                   aria-label="移除图片"
                 >
@@ -1904,7 +1925,7 @@ export const Composer: React.FC<ComposerProps> = ({
                   type="button"
                   onClick={() => setAttachments((prev) => prev.filter((_, idx) => idx !== i))}
                   aria-label={`移除附件 ${att.name}`}
-                  className="g-ink-3 hover:text-rose-400"
+                  className="g-ink-3 hover:text-rose-400 min-w-[34px] min-h-[34px] flex items-center justify-center"
                 >
                   <IconClose className="w-3 h-3" />
                 </button>
@@ -1927,7 +1948,7 @@ export const Composer: React.FC<ComposerProps> = ({
                       setPastedChips((prev) => prev.filter((c) => c.id !== chip.id));
                       setText((prev) => prev.split(label).join('').trim());
                     }}
-                    className="g-ink-3 hover:text-rose-400"
+                    className="g-ink-3 hover:text-rose-400 min-w-[34px] min-h-[34px] flex items-center justify-center"
                   >
                     <IconClose className="w-3 h-3" />
                   </button>
@@ -1944,8 +1965,9 @@ export const Composer: React.FC<ComposerProps> = ({
                 <span className="max-w-[120px] truncate">{ctx.title || `${ctx.serverName} context`}</span>
                 <button
                   type="button"
+                  aria-label={`移除 MCP 上下文 ${ctx.title || ctx.serverName}`}
                   onClick={() => removeMcpContext(ctx.uri || '')}
-                  className="g-ink-3 hover:text-rose-400"
+                  className="g-ink-3 hover:text-rose-400 min-w-[34px] min-h-[34px] flex items-center justify-center"
                 >
                   <IconClose className="w-3 h-3" />
                 </button>
@@ -1971,14 +1993,6 @@ export const Composer: React.FC<ComposerProps> = ({
             onClick={(e) => setCursorPos((e.target as HTMLTextAreaElement).selectionStart ?? text.length)}
             onKeyUp={(e) => setCursorPos((e.target as HTMLTextAreaElement).selectionStart ?? text.length)}
             onKeyDown={(e) => {
-              // Shift+Tab cycles execution modes (CHAT-15)
-              if (e.key === 'Tab' && e.shiftKey) {
-                e.preventDefault();
-                e.stopPropagation();
-                void cycleExecutionMode();
-                return;
-              }
-
               // Ctrl+M toggles voice dictation (CHAT-17)
               if ((e.key === 'm' || e.key === 'M') && e.ctrlKey && !e.metaKey && !e.altKey) {
                 e.preventDefault();
@@ -2081,10 +2095,12 @@ export const Composer: React.FC<ComposerProps> = ({
               }
             }}
             placeholder={
-              !canInteract
-                ? '正在连接服务端...'
+              disabled
+                ? '离线：当前无法连接服务端或主机，恢复连接后可继续输入...'
+                : !canInteract
+                  ? '正在连接服务端...'
                 : canQueueWhileRunning
-                  ? '运行中：输入将加入待发送队列 (Alt+M 立即发)...'
+                  ? '运行中：输入将加入待发送队列...'
                   : '发问，@ 引用文件#L10-20/Agent/MCP/Diff，/ 指令，! 执行终端命令...'
             }
             className="w-full min-h-[30px] max-h-[136px] py-0.5 bg-transparent border-0 text-[14.5px] leading-[1.45] g-ink-1 placeholder:text-[var(--g-ink-3)] outline-none resize-none phone-scroll disabled:opacity-50"
@@ -2105,7 +2121,7 @@ export const Composer: React.FC<ComposerProps> = ({
               disabled={!canInteract}
               title="引用文件、会话、Agent、MCP 或 Diff (@)"
               aria-label="引用文件或会话"
-              className={`g-ghost w-7 h-7 rounded-full flex items-center justify-center shrink-0 ${
+              className={`g-ghost min-w-[34px] min-h-[34px] rounded-full flex items-center justify-center shrink-0 ${
                 showMentionPopup ? 'g-cyan' : 'g-ink-2'
               } disabled:opacity-40`}
             >
@@ -2123,7 +2139,7 @@ export const Composer: React.FC<ComposerProps> = ({
               disabled={!canInteract}
               title="斜杠指令"
               aria-label="斜杠指令"
-              className={`g-ghost w-7 h-7 rounded-full flex items-center justify-center shrink-0 ${
+              className={`g-ghost min-w-[34px] min-h-[34px] rounded-full flex items-center justify-center shrink-0 ${
                 showSlashPopup ? 'g-cyan' : 'g-ink-2'
               } disabled:opacity-40`}
             >
@@ -2169,7 +2185,7 @@ export const Composer: React.FC<ComposerProps> = ({
                 title="附加图片、拍照或文件 (最大 20 MB)"
                 aria-label="附加图片或文件"
                 aria-expanded={attachMenuOpen}
-                className={`g-ghost w-7 h-7 rounded-full flex items-center justify-center relative shrink-0 ${
+                className={`g-ghost min-w-[34px] min-h-[34px] rounded-full flex items-center justify-center relative shrink-0 ${
                   images.length > 0 || attachments.length > 0 || attachMenuOpen ? 'g-cyan' : 'g-ink-2'
                 } disabled:opacity-40`}
               >
@@ -2188,7 +2204,7 @@ export const Composer: React.FC<ComposerProps> = ({
               onClick={onOpenModelSheet}
               disabled={Boolean(disabled)}
               aria-label="切换模型与思考强度"
-              className="g-ghost h-7 px-1.5 rounded-full flex items-center gap-1 text-[11px] g-ink-2 min-w-[72px] max-w-[140px] sm:max-w-[200px] shrink-0 disabled:opacity-50"
+              className="g-ghost min-h-[34px] px-2 rounded-full flex items-center gap-1 text-[11px] g-ink-2 min-w-[72px] max-w-[140px] sm:max-w-[200px] shrink-0 disabled:opacity-50"
             >
               <IconCpu className="w-[11px] h-[11px] g-cyan shrink-0" />
               <span className="truncate font-medium g-ink-1">
@@ -2200,26 +2216,21 @@ export const Composer: React.FC<ComposerProps> = ({
               <IconChevDown className="w-[10px] h-[10px] g-ink-3 shrink-0" />
             </button>
 
-            {/* Always-Visible Execution Mode Pill (Shift+Tab to cycle, CHAT-15) */}
+            {/* DSH-native Plan / Permission status pill (opens Model & Presets sheet) */}
             <button
               type="button"
-              onClick={() => void cycleExecutionMode()}
+              onClick={onOpenModelSheet}
               disabled={!canInteract}
-              aria-label={isTurboActive ? 'Turbo 模式已开启' : '切换执行模式'}
-              title={`当前模式: ${modeBadgeText}${settings.enableTerminalSandbox ? ' (Sandbox)' : ''} · 点击或按 Shift+Tab 切换`}
+              aria-label={`查看 DSH 计划模式与权限预设（当前：${dshStatusLabel}）`}
+              title={`DSH 计划模式 / 权限预设: ${dshStatusLabel}`}
               style={
-                isTurboActive
-                  ? { color: 'var(--g-ochre)', borderColor: 'var(--g-ochre)' }
-                  : activeModeId === 'plan'
-                    ? { color: 'var(--g-cyan)', borderColor: 'var(--g-cyan-ring)' }
-                    : activeModeId === 'auto'
-                      ? { color: 'var(--g-green)', borderColor: 'var(--g-green)' }
-                      : { borderColor: 'var(--g-rule-2)' }
+                planActive
+                  ? { color: 'var(--g-cyan)', borderColor: 'var(--g-cyan-ring)' }
+                  : { borderColor: 'var(--g-rule-2)' }
               }
-              className="g-ghost h-6 px-1.5 rounded-full border flex items-center gap-1 text-[10px] font-mono font-semibold shrink-0 disabled:opacity-50"
+              className="g-ghost min-h-[34px] px-2 rounded-full border flex items-center gap-1 text-[10px] font-mono font-semibold shrink-0 max-w-[150px] disabled:opacity-50"
             >
-              <span>{modeBadgeText}</span>
-              {settings.enableTerminalSandbox && <span className="opacity-75">·SBX</span>}
+              <span className="truncate">{dshStatusLabel}</span>
             </button>
           </div>
 
@@ -2248,20 +2259,20 @@ export const Composer: React.FC<ComposerProps> = ({
               disabled={!canInteract || transcribing}
               title="语音输入 (Ctrl+M)"
               aria-label="语音输入"
-              className={`g-ghost w-7 h-7 rounded-full flex items-center justify-center shrink-0 ${
+              className={`g-ghost min-w-[34px] min-h-[34px] rounded-full flex items-center justify-center shrink-0 ${
                 listening ? 'text-rose-400 animate-pulse' : transcribing ? 'g-cyan animate-pulse' : 'g-ink-2'
               } disabled:opacity-40`}
             >
               <IconMic />
             </button>
 
-            {isRunning && !hasPayload && (
+            {isRunning && (
               <button
                 type="button"
                 onClick={() => void onCancel()}
                 title="中断执行"
                 aria-label="中断执行"
-                className="g-press w-8 h-8 rounded-full text-white flex items-center justify-center shrink-0"
+                className="g-press min-w-[36px] min-h-[36px] rounded-full text-white flex items-center justify-center shrink-0"
                 style={{
                   background: 'var(--g-red)',
                   boxShadow: '0 0 10px rgba(244,63,94,0.4)',
@@ -2276,9 +2287,9 @@ export const Composer: React.FC<ComposerProps> = ({
                 type="button"
                 onClick={() => void handleSubmit()}
                 disabled={!canInteract || sending || !hasPayload}
-                title={canQueueWhileRunning ? '加入发送队列 (Alt+M 立即发)' : '发送'}
+                title={canQueueWhileRunning ? '加入发送队列' : '发送'}
                 aria-label="发送"
-                className="g-press w-8 h-8 rounded-full flex items-center justify-center shrink-0 transition disabled:opacity-35"
+                className="g-press min-w-[36px] min-h-[36px] rounded-full flex items-center justify-center shrink-0 transition disabled:opacity-35"
                 style={{
                   background: !canInteract || !hasPayload ? 'var(--g-glass-card-2)' : 'var(--g-cyan)',
                   color: !canInteract || !hasPayload ? 'var(--g-ink-2)' : 'var(--g-cyan-ink)',

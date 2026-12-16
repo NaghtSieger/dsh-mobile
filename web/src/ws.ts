@@ -190,7 +190,10 @@ export class DshWsClient {
           if (this.hasBootstrapped && msg.seq > this.lastSeq + 1) {
             const expected = this.lastSeq + 1;
             this.callbacks.onGapDetected?.(expected, msg.seq);
-            // Reconnect immediately using lastSeq so the server sends catchup (or snapshot if evicted)
+            // Delta events are not replayed from the server eventLog, so resetting our cursor and
+            // reconnecting without `sinceSeq` forces a full snapshot/bootstrap resync.
+            this.lastSeq = 0;
+            this.hasBootstrapped = false;
             this.reconnectNow();
             return;
           }
@@ -211,6 +214,7 @@ export class DshWsClient {
 
     ws.onclose = (ev) => {
       if (this.ws !== ws) return;
+      const closeEpoch = this.connectEpoch;
       this.ws = null;
       this.clearTimers();
       if (ev.code === 4001 || ev.code === 4401) {
@@ -220,7 +224,8 @@ export class DshWsClient {
       // Browser emits code 1006 when WS HTTP upgrade is rejected with 401 Unauthorized
       if (!openedOnce && ev.code === 1006 && this.callbacks.onAuthProbeNeeded) {
         void this.callbacks.onAuthProbeNeeded().then((isUnauthorized) => {
-          if (this.stopped) return;
+          // Abort stale auth probes if stopped or a newer connect/stop epoch began while awaiting.
+          if (this.stopped || closeEpoch !== this.connectEpoch) return;
           if (isUnauthorized) {
             this.callbacks.onStatusChange('unauthorized');
           } else {
@@ -322,28 +327,70 @@ export interface TerminalWsCallbacks {
 export class TerminalWsClient {
   private ws: WebSocket | null = null;
   private callbacks: TerminalWsCallbacks;
+  private config: ConnectionConfig | null = null;
+  private tabId = '';
+  private cols = 80;
+  private rows = 24;
+  private ticket: string | undefined;
+  private manualClose = false;
+  private reconnectTimer: number | null = null;
+  private reconnectAttempts = 0;
 
   constructor(callbacks: TerminalWsCallbacks) {
     this.callbacks = callbacks;
   }
 
   connect(config: ConnectionConfig, tabId: string, cols = 80, rows = 24, ticket?: string) {
-    this.close();
-    const base = config.serverUrl ? new URL(config.serverUrl) : new URL(window.location.href);
+    this.config = config;
+    this.tabId = tabId;
+    this.cols = cols;
+    this.rows = rows;
+    this.ticket = ticket;
+    this.manualClose = false;
+    this.reconnectAttempts = 0;
+    this.clearReconnectTimer();
+    this.closeSocket();
+    this.openSocket();
+  }
+
+  /** Explicitly reconnect the terminal stream using the last connect() parameters. */
+  reconnect() {
+    if (!this.config || !this.tabId) return;
+    this.manualClose = false;
+    this.reconnectAttempts = 0;
+    this.clearReconnectTimer();
+    this.closeSocket();
+    this.openSocket();
+  }
+
+  private buildWsUrl(): string {
+    const config = this.config;
+    const base = config?.serverUrl ? new URL(config.serverUrl) : new URL(window.location.href);
     const wsProto = base.protocol === 'https:' ? 'wss:' : 'ws:';
     const qs = new URLSearchParams();
-    if (ticket) qs.set('ticket', ticket);
-    else if (config.token) qs.set('token', config.token);
-    qs.set('tabId', tabId);
-    qs.set('cols', String(cols));
-    qs.set('rows', String(rows));
+    if (this.ticket) qs.set('ticket', this.ticket);
+    else if (config?.token) qs.set('token', config.token);
+    qs.set('cols', String(this.cols));
+    qs.set('rows', String(this.rows));
+    return `${wsProto}//${base.host}/ws/terminal/${encodeURIComponent(this.tabId)}?${qs.toString()}`;
+  }
 
+  private openSocket() {
+    if (!this.config || !this.tabId) return;
     this.callbacks.onStatusChange?.('connecting');
-    const ws = new WebSocket(`${wsProto}//${base.host}/ws/terminal?${qs.toString()}`);
+    let ws: WebSocket;
+    try {
+      ws = new WebSocket(this.buildWsUrl());
+    } catch {
+      this.callbacks.onStatusChange?.('error');
+      this.scheduleReconnect();
+      return;
+    }
     this.ws = ws;
 
     ws.onopen = () => {
       if (this.ws !== ws) return;
+      this.reconnectAttempts = 0;
       this.callbacks.onStatusChange?.('connected');
     };
 
@@ -384,7 +431,44 @@ export class TerminalWsClient {
       if (this.ws !== ws) return;
       this.ws = null;
       this.callbacks.onStatusChange?.('closed');
+      if (!this.manualClose) {
+        this.scheduleReconnect();
+      }
     };
+  }
+
+  private scheduleReconnect() {
+    if (this.manualClose || !this.config || !this.tabId) return;
+    if (this.reconnectTimer !== null) return;
+    const delay = Math.min(10000, 500 * Math.pow(1.6, this.reconnectAttempts));
+    this.reconnectAttempts = Math.min(this.reconnectAttempts + 1, 8);
+    this.reconnectTimer = window.setTimeout(() => {
+      this.reconnectTimer = null;
+      if (this.manualClose) return;
+      this.closeSocket();
+      this.openSocket();
+    }, delay);
+  }
+
+  private clearReconnectTimer() {
+    if (this.reconnectTimer !== null) {
+      window.clearTimeout(this.reconnectTimer);
+      this.reconnectTimer = null;
+    }
+  }
+
+  private closeSocket() {
+    if (this.ws) {
+      try {
+        this.ws.onclose = null;
+        this.ws.onerror = null;
+        this.ws.onmessage = null;
+        this.ws.close();
+      } catch {
+        // ignore
+      }
+      this.ws = null;
+    }
   }
 
   sendInput(data: string) {
@@ -400,123 +484,8 @@ export class TerminalWsClient {
   }
 
   close() {
-    if (this.ws) {
-      try {
-        this.ws.onclose = null;
-        this.ws.onerror = null;
-        this.ws.onmessage = null;
-        this.ws.close();
-      } catch {
-        // ignore
-      }
-      this.ws = null;
-    }
-  }
-}
-
-export interface BrowserPreviewWsCallbacks {
-  onFrame: (frame: { dataBase64: string; mimeType?: string; width?: number; height?: number; url?: string }) => void;
-  onConsole?: (entry: { level: string; text: string; ts?: string }) => void;
-  onPageMeta?: (meta: { url: string; title?: string; canGoBack?: boolean; canGoForward?: boolean }) => void;
-  onError?: (message: string) => void;
-  onStatusChange?: (status: 'connecting' | 'connected' | 'closed' | 'error') => void;
-}
-
-export class BrowserPreviewWsClient {
-  private ws: WebSocket | null = null;
-  private callbacks: BrowserPreviewWsCallbacks;
-
-  constructor(callbacks: BrowserPreviewWsCallbacks) {
-    this.callbacks = callbacks;
-  }
-
-  connect(
-    config: ConnectionConfig,
-    params: { hostId: string; url: string; width?: number; height?: number; ticket?: string }
-  ) {
-    this.close();
-    const base = config.serverUrl ? new URL(config.serverUrl) : new URL(window.location.href);
-    const wsProto = base.protocol === 'https:' ? 'wss:' : 'ws:';
-    const qs = new URLSearchParams({
-      hostId: params.hostId,
-      url: params.url,
-      width: String(params.width || 1280),
-      height: String(params.height || 800),
-    });
-    if (params.ticket) qs.set('ticket', params.ticket);
-    else if (config.token) qs.set('token', config.token);
-
-    this.callbacks.onStatusChange?.('connecting');
-    const ws = new WebSocket(`${wsProto}//${base.host}/ws/browser-preview?${qs.toString()}`);
-    this.ws = ws;
-
-    ws.onopen = () => {
-      if (this.ws !== ws) return;
-      this.callbacks.onStatusChange?.('connected');
-    };
-
-    ws.onmessage = (evt) => {
-      if (this.ws !== ws) return;
-      try {
-        const msg = JSON.parse(String(evt.data)) as Record<string, unknown>;
-        if (msg.type === 'frame' && typeof msg.dataBase64 === 'string') {
-          this.callbacks.onFrame({
-            dataBase64: msg.dataBase64,
-            mimeType: typeof msg.mimeType === 'string' ? msg.mimeType : 'image/jpeg',
-            width: typeof msg.width === 'number' ? msg.width : undefined,
-            height: typeof msg.height === 'number' ? msg.height : undefined,
-            url: typeof msg.url === 'string' ? msg.url : undefined,
-          });
-        } else if (msg.type === 'console') {
-          this.callbacks.onConsole?.({
-            level: String(msg.level || 'log'),
-            text: String(msg.text || ''),
-            ts: typeof msg.ts === 'string' ? msg.ts : undefined,
-          });
-        } else if (msg.type === 'meta') {
-          this.callbacks.onPageMeta?.({
-            url: String(msg.url || ''),
-            title: typeof msg.title === 'string' ? msg.title : undefined,
-            canGoBack: Boolean(msg.canGoBack),
-            canGoForward: Boolean(msg.canGoForward),
-          });
-        } else if (msg.type === 'error') {
-          this.callbacks.onError?.(String(msg.message || 'Browser preview error'));
-        }
-      } catch {
-        // ignore malformed frames
-      }
-    };
-
-    ws.onerror = () => {
-      if (this.ws !== ws) return;
-      this.callbacks.onStatusChange?.('error');
-    };
-
-    ws.onclose = () => {
-      if (this.ws !== ws) return;
-      this.ws = null;
-      this.callbacks.onStatusChange?.('closed');
-    };
-  }
-
-  sendAction(action: Record<string, unknown>) {
-    if (this.ws && this.ws.readyState === WebSocket.OPEN) {
-      this.ws.send(JSON.stringify(action));
-    }
-  }
-
-  close() {
-    if (this.ws) {
-      try {
-        this.ws.onclose = null;
-        this.ws.onerror = null;
-        this.ws.onmessage = null;
-        this.ws.close();
-      } catch {
-        // ignore
-      }
-      this.ws = null;
-    }
+    this.manualClose = true;
+    this.clearReconnectTimer();
+    this.closeSocket();
   }
 }

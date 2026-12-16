@@ -9,22 +9,25 @@ function ic(base: string, extra?: string): string {
   return /\b[wh]-(?:\[|\d)/.test(extra) ? extra : `${base} ${extra}`;
 }
 
-export const IconAgy: React.FC<IconProps> = ({ className }) => (
+export const IconEndlink: React.FC<IconProps> = ({ className }) => (
   <span className={`inline-block overflow-hidden rounded-[4px] ${ic('w-[20px] h-[20px] shrink-0', className)}`}>
     <img
-      src="./icons/icon-dark-192.png?v=2"
+      src="./icons/icon-dark-192.png?v=4"
       alt="ENDLINK"
       className="endlink-logo-dark w-full h-full object-cover"
       draggable={false}
     />
     <img
-      src="./icons/icon-light-192.png?v=2"
+      src="./icons/icon-light-192.png?v=4"
       alt="ENDLINK"
       className="endlink-logo-light w-full h-full object-cover"
       draggable={false}
     />
   </span>
 );
+
+/** Backward-compat alias kept so existing imports across the repo never break. */
+export const IconAgy = IconEndlink;
 
 export const IconRhine: React.FC<IconProps> = ({ className }) => (
   <svg viewBox="0 0 28 14" className={ic('w-[19px] h-[10px] shrink-0', className)} fill="none" stroke="currentColor" strokeWidth="1.65" strokeLinecap="square" strokeLinejoin="miter">

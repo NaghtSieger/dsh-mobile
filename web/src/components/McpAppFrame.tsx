@@ -399,6 +399,7 @@ export function McpAppFrame(props: McpAppFrameProps) {
   const deliveredCancelRef = useRef(false);
   const inFlightCountRef = useRef(0);
   const abortSetRef = useRef<Set<AbortController>>(new Set());
+  const inFlightByRequestIdRef = useRef<Map<string, AbortController>>(new Map());
   const attachedContextUrisRef = useRef<Set<string>>(new Set());
 
   const postRpcToApp = useCallback((payload: Record<string, unknown>) => {
@@ -437,6 +438,7 @@ export function McpAppFrame(props: McpAppFrameProps) {
         ctrl.abort();
       }
       abortSetRef.current.clear();
+      inFlightByRequestIdRef.current.clear();
       inFlightCountRef.current = 0;
     };
   }, [reloadNonce, effectiveServerName, effectiveUri]);
@@ -604,7 +606,12 @@ export function McpAppFrame(props: McpAppFrameProps) {
         const canConversation = effectiveSurface !== 'global';
         const hostCapabilities: Record<string, unknown> = {
           openLinks: {},
-          ...(effectiveServerName ? { serverTools: { listChanged: false } } : {}),
+          ...(effectiveServerName
+            ? {
+                serverTools: { listChanged: false },
+                serverResources: { listChanged: false },
+              }
+            : {}),
           ...(canConversation
             ? {
                 message: { text: {} },
@@ -619,7 +626,7 @@ export function McpAppFrame(props: McpAppFrameProps) {
             result: {
               protocolVersion:
                 typeof params.protocolVersion === 'string' ? params.protocolVersion : '2026-01-26',
-              hostInfo: { name: 'dsh-mobile', version: '1.0.0' },
+              hostInfo: { name: 'endlink', version: '1.0.0' },
               hostCapabilities,
               hostContext: buildHostContext(),
             },
@@ -647,6 +654,19 @@ export function McpAppFrame(props: McpAppFrameProps) {
         return;
       }
 
+      if (method === 'notifications/cancelled') {
+        const requestIdVal = params.requestId ?? params.id;
+        if (requestIdVal !== undefined && requestIdVal !== null) {
+          const key = String(requestIdVal);
+          const ctrl = inFlightByRequestIdRef.current.get(key);
+          if (ctrl) {
+            ctrl.abort();
+            inFlightByRequestIdRef.current.delete(key);
+          }
+        }
+        return;
+      }
+
       if (method === 'ui/notifications/size-changed') {
         if (effectiveSurface === 'inline' && displayMode === 'inline') {
           const h = Number(params.height || 0);
@@ -666,16 +686,24 @@ export function McpAppFrame(props: McpAppFrameProps) {
 
       if (method === 'ui/open-link') {
         const url = typeof params.url === 'string' ? params.url.trim() : '';
+        const label = typeof params.label === 'string' && params.label.trim() ? params.label.trim() : undefined;
         if (/^https?:\/\//i.test(url)) {
           void openExternalUrl(url);
           if (hasId) postRpcToApp({ id, result: {} });
+        } else if (/^(?:file|conversation|customization|dshmobile):\/\//i.test(url)) {
+          const handled = store.openAppLink(url, { label });
+          const isDeepLink = /^dshmobile:\/\//i.test(url);
+          if (!handled && isDeepLink) {
+            void openExternalUrl(url);
+          }
+          if (hasId) postRpcToApp({ id, result: handled || isDeepLink ? {} : { isError: true } });
         } else if (hasId) {
           postRpcToApp({ id, result: { isError: true } });
         }
         return;
       }
 
-      if (method === 'com.google.antigravity/toggle-aux-pane' || method === 'toggle-aux-pane') {
+      if (method === 'toggle-aux-pane' || method === 'ui/toggle-aux-pane') {
         const uri = typeof params.uri === 'string' ? params.uri.trim() : '';
         const tabType = typeof params.tabType === 'string' ? params.tabType : 'fileView';
         if (effectiveSurface === 'global' || !uri) {
@@ -690,6 +718,11 @@ export function McpAppFrame(props: McpAppFrameProps) {
         if (/^file:\/\//i.test(uri)) {
           store.openAuxPane('files', uri);
           if (hasId) postRpcToApp({ id, result: { isError: false } });
+          return;
+        }
+        if (/^(?:conversation|customization|dshmobile):\/\//i.test(uri)) {
+          const handled = store.openAppLink(uri);
+          if (hasId) postRpcToApp({ id, result: { isError: !handled } });
           return;
         }
         if (hasId) postRpcToApp({ id, result: { isError: true } });
@@ -769,60 +802,9 @@ export function McpAppFrame(props: McpAppFrameProps) {
 
       if (method === 'ui/message') {
         const text = extractTextFromMcpContent(params.content);
-        const metaObj =
-          params._meta && typeof params._meta === 'object'
-            ? (params._meta as Record<string, unknown>)
-            : undefined;
-        const agyMeta =
-          metaObj?.['com.google.antigravity/message'] &&
-          typeof metaObj['com.google.antigravity/message'] === 'object'
-            ? (metaObj['com.google.antigravity/message'] as { target?: string })
-            : undefined;
 
         if (!text) {
           if (hasId) postRpcToApp({ id, result: { isError: true } });
-          return;
-        }
-
-        if (agyMeta?.target === 'new') {
-          void api
-            .createSession({
-              hostId: effectiveHostId,
-              workspace: effectiveWorkspace,
-              model: store.activeSession?.model || store.draftModel || undefined,
-              mode: store.activeSession?.mode || store.draftMode || undefined,
-              thoughtLevel: store.activeSession?.thoughtLevel || store.draftThoughtLevel || undefined,
-              prompt: text,
-            })
-            .then((created) => {
-              void store.refreshSessions();
-              store.showToast(`MCP App 已在后台创建新会话: ${created.title || created.rawId}`);
-              if (hasId) {
-                postRpcToApp({
-                  id,
-                  result: {
-                    isError: false,
-                    _meta: {
-                      'com.google.antigravity/message': {
-                        conversationId: created.rawId || created.id,
-                        sessionId: created.id,
-                      },
-                    },
-                  },
-                });
-              }
-            })
-            .catch((err) => {
-              if (hasId) {
-                postRpcToApp({
-                  id,
-                  error: {
-                    code: -32000,
-                    message: err instanceof Error ? err.message : 'Failed to start background conversation',
-                  },
-                });
-              }
-            });
           return;
         }
 
@@ -892,6 +874,10 @@ export function McpAppFrame(props: McpAppFrameProps) {
         const ctrl = new AbortController();
         abortSetRef.current.add(ctrl);
         inFlightCountRef.current += 1;
+        const requestKey = hasId ? String(id) : '';
+        if (requestKey) {
+          inFlightByRequestIdRef.current.set(requestKey, ctrl);
+        }
 
         void api
           .callMcpAppTool({
@@ -923,9 +909,138 @@ export function McpAppFrame(props: McpAppFrameProps) {
             }
           })
           .finally(() => {
+            if (requestKey) {
+              inFlightByRequestIdRef.current.delete(requestKey);
+            }
             if (abortSetRef.current.has(ctrl)) {
               abortSetRef.current.delete(ctrl);
               inFlightCountRef.current = Math.max(0, inFlightCountRef.current - 1);
+            }
+          });
+        return;
+      }
+
+      if (method === 'tools/list') {
+        if (!effectiveServerName) {
+          if (hasId) {
+            postRpcToApp({
+              id,
+              error: { code: -32602, message: 'No owning MCP server bound to this app frame' },
+            });
+          }
+          return;
+        }
+        void (async () => {
+          let server = store.mcpServers.find((s) => s.name === effectiveServerName);
+          if (!server) {
+            try {
+              const servers = await api.getMcpServers(effectiveHostId);
+              server = servers.find((s) => s.name === effectiveServerName);
+            } catch {
+              // fall through to an empty tool list
+            }
+          }
+          const details = server?.toolDetails || [];
+          const tools =
+            details.length > 0
+              ? details.map((t) => ({
+                  name: t.name,
+                  ...(t.description ? { description: t.description } : {}),
+                  ...(t.inputSchema ? { inputSchema: t.inputSchema } : {}),
+                  ...(t.uiResourceUri
+                    ? { _meta: { ui: { resourceUri: t.uiResourceUri } } }
+                    : {}),
+                }))
+              : (server?.tools || []).map((name) => ({ name }));
+          if (hasId) postRpcToApp({ id, result: { tools } });
+        })().catch((err) => {
+          if (hasId) {
+            postRpcToApp({
+              id,
+              error: {
+                code: -32000,
+                message: err instanceof Error ? err.message : 'MCP tools/list failed',
+              },
+            });
+          }
+        });
+        return;
+      }
+
+      if (method === 'resources/list') {
+        if (!effectiveServerName) {
+          if (hasId) {
+            postRpcToApp({
+              id,
+              error: { code: -32602, message: 'No owning MCP server bound to this app frame' },
+            });
+          }
+          return;
+        }
+        void api
+          .listMcpResources(effectiveServerName, effectiveHostId)
+          .then((resources) => {
+            if (hasId) postRpcToApp({ id, result: { resources } });
+          })
+          .catch((err) => {
+            if (hasId) {
+              postRpcToApp({
+                id,
+                error: {
+                  code: -32000,
+                  message: err instanceof Error ? err.message : 'MCP resources/list failed',
+                },
+              });
+            }
+          });
+        return;
+      }
+
+      if (method === 'resources/read') {
+        if (!effectiveServerName) {
+          if (hasId) {
+            postRpcToApp({
+              id,
+              error: { code: -32602, message: 'No owning MCP server bound to this app frame' },
+            });
+          }
+          return;
+        }
+        const resourceUri = typeof params.uri === 'string' ? params.uri.trim() : '';
+        if (!resourceUri) {
+          if (hasId) {
+            postRpcToApp({
+              id,
+              error: { code: -32602, message: 'Missing resource uri in resources/read' },
+            });
+          }
+          return;
+        }
+        void api
+          .readMcpResource(effectiveServerName, resourceUri, effectiveHostId)
+          .then((res) => {
+            const obj = res as unknown as Record<string, unknown>;
+            const contents = Array.isArray(obj.contents)
+              ? obj.contents
+              : [
+                  {
+                    uri: typeof obj.uri === 'string' ? obj.uri : resourceUri,
+                    ...(res.mimeType ? { mimeType: res.mimeType } : {}),
+                    ...(typeof res.text === 'string' ? { text: res.text } : {}),
+                    ...(typeof obj.blob === 'string' ? { blob: obj.blob } : {}),
+                  },
+                ];
+            if (hasId) postRpcToApp({ id, result: { contents } });
+          })
+          .catch((err) => {
+            if (hasId) {
+              postRpcToApp({
+                id,
+                error: {
+                  code: -32000,
+                  message: err instanceof Error ? err.message : 'MCP resources/read failed',
+                },
+              });
             }
           });
         return;

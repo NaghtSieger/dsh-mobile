@@ -98,19 +98,50 @@ export function getGenUiSemanticTokens(resolvedTheme: 'light' | 'dark', themeMod
   };
 }
 
-function extractArtifactRelNameFromUri(rawUri: string): string {
+function cleanUriToPath(rawUri: string): string {
   let clean = rawUri.trim();
   if (clean.startsWith('file://')) {
     try {
-      const u = new URL(clean);
-      clean = decodeURIComponent(u.pathname);
+      clean = decodeURIComponent(new URL(clean).pathname);
     } catch {
       clean = clean.replace(/^file:\/\//, '');
     }
   }
-  const brainMatch = clean.match(/\/brain\/[^/]+\/(.+)$/);
-  if (brainMatch) return brainMatch[1];
-  return clean.split('/').filter(Boolean).pop() || clean;
+  return clean;
+}
+
+/**
+ * Build artifact-relative path candidates from an arbitrary src/uri.
+ * Preserves nested directories: tries the path as-is (relative), the suffix below the
+ * active session rawId when present, nested suffixes, and finally the basename.
+ */
+function buildArtifactPathCandidates(rawUri: string, rawSessionId?: string): string[] {
+  const clean = cleanUriToPath(rawUri).replace(/\\/g, '/');
+  const candidates: string[] = [];
+  const push = (value: string) => {
+    const norm = value.replace(/^\/+/, '').replace(/\/+/g, '/');
+    if (!norm || candidates.includes(norm)) return;
+    candidates.push(norm);
+  };
+
+  // Relative paths already preserve nested directory structure as-is.
+  if (!clean.startsWith('/')) push(clean);
+
+  // If the source points inside the active session artifact directory, keep its nested suffix.
+  if (rawSessionId) {
+    const marker = `/${rawSessionId}/`;
+    const idx = clean.lastIndexOf(marker);
+    if (idx >= 0) push(clean.slice(idx + marker.length));
+  }
+
+  // Progressive nested suffixes (e.g. a/b/c/file.html -> b/c/file.html -> c/file.html -> file.html)
+  const segments = clean.split('/').filter(Boolean);
+  const maxSuffix = Math.min(segments.length, 5);
+  for (let take = maxSuffix; take >= 2; take -= 1) {
+    push(segments.slice(-take).join('/'));
+  }
+  push(segments[segments.length - 1] || '');
+  return candidates;
 }
 
 function buildInjectedGenUiSrcDoc(
@@ -127,7 +158,7 @@ function buildInjectedGenUiSrcDoc(
   const cspMeta = `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval' https://www.gstatic.com; style-src 'unsafe-inline' https://www.gstatic.com; img-src data: blob: https:; font-src data: blob: https://www.gstatic.com; media-src data: blob:; connect-src 'none'; frame-src 'none'; object-src 'none'; base-uri 'none';" />`;
 
   const themeAndBridgeHead = `${cspMeta}
-<style id="agy-genui-tokens">
+<style id="endlink-genui-tokens">
   :root { color-scheme: ${initialTheme}; ${cssVars} }
   html, body {
     margin: 0;
@@ -139,7 +170,7 @@ function buildInjectedGenUiSrcDoc(
     -webkit-font-smoothing: antialiased;
   }
 </style>
-<script data-agy-genui-bridge="1">
+<script data-endlink-genui-bridge="1">
 (function () {
   var FRAME_ID = ${JSON.stringify(frameId)};
   function applyTheme(theme, vars) {
@@ -168,7 +199,7 @@ function buildInjectedGenUiSrcDoc(
     );
     if (h > 0 && window.parent) {
       try {
-        window.parent.postMessage({ type: 'agy-genui-resize', frameId: FRAME_ID, height: h }, '*');
+        window.parent.postMessage({ type: 'endlink-genui-resize', frameId: FRAME_ID, height: h }, '*');
       } catch (e) {}
     }
   }
@@ -176,10 +207,10 @@ function buildInjectedGenUiSrcDoc(
   window.addEventListener('message', function (ev) {
     var d = ev.data;
     if (!d || typeof d !== 'object') return;
-    if (d.type === 'agy-genui-theme') {
+    if (d.type === 'endlink-genui-theme' || d.type === 'agy-genui-theme') {
       applyTheme(d.theme === 'light' ? 'light' : 'dark', d.tokens);
       setTimeout(reportHeight, 24);
-    } else if (d.type === 'agy-genui-ping') {
+    } else if (d.type === 'endlink-genui-ping' || d.type === 'agy-genui-ping') {
       reportHeight();
     }
   });
@@ -250,11 +281,15 @@ export function GenUiFrame({
     workspace ?? store.activeSession?.workspace ?? store.hosts[0]?.defaultWorkspaces?.[0] ?? '~';
 
   const providedHtml = html ?? content ?? srcDoc;
-  const sourceRef = artifactName || src || uri || '';
-  const derivedArtifactName = useMemo(
-    () => (artifactName ? artifactName : sourceRef ? extractArtifactRelNameFromUri(sourceRef) : ''),
-    [artifactName, sourceRef],
-  );
+  const explicitArtifactName = (artifactName || '').trim();
+  const workspaceSourceRef = (src || uri || '').trim();
+  const sourceRef = explicitArtifactName || workspaceSourceRef;
+  const activeRawSessionId = store.activeSession?.rawId;
+  const artifactCandidates = useMemo(() => {
+    if (explicitArtifactName) return [explicitArtifactName.replace(/^\/+/, '')];
+    return workspaceSourceRef ? buildArtifactPathCandidates(workspaceSourceRef, activeRawSessionId) : [];
+  }, [explicitArtifactName, workspaceSourceRef, activeRawSessionId]);
+  const derivedArtifactName = explicitArtifactName || artifactCandidates[0] || '';
 
   const [fetchedHtml, setFetchedHtml] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
@@ -285,27 +320,62 @@ export function GenUiFrame({
     setLoading(true);
     setLoadError(null);
 
-    const load = async () => {
-      try {
-        if (effectiveSessionId && derivedArtifactName) {
-          const art = await api.readSessionArtifact(effectiveSessionId, derivedArtifactName);
-          if (!cancelled) setFetchedHtml(art.content || '');
-          return;
+    const loadArtifact = async (): Promise<string | null> => {
+      if (!effectiveSessionId) return null;
+      for (const candidate of artifactCandidates) {
+        try {
+          const art = await api.readSessionArtifact(effectiveSessionId, candidate);
+          if (art && typeof art.content === 'string') return art.content;
+        } catch {
+          // try the next nested/fallback candidate
         }
-      } catch {
-        // fallback to workspace file read if path points to workspace
       }
+      return null;
+    };
 
+    const loadWorkspace = async (): Promise<string | null> => {
+      if (!workspaceSourceRef) return null;
+      let cleanPath = cleanUriToPath(workspaceSourceRef);
+      const wsRoot = effectiveWorkspace ? effectiveWorkspace.replace(/\/+$/, '') : '';
+      if (wsRoot && cleanPath.startsWith(`${wsRoot}/`)) {
+        cleanPath = cleanPath.slice(wsRoot.length).replace(/^\/+/, '');
+      }
+      const fileRes = await api.readWorkspaceFile(effectiveHostId, effectiveWorkspace, cleanPath);
+      return typeof fileRes.content === 'string' ? fileRes.content : null;
+    };
+
+    const load = async () => {
+      let loadedHtml: string | null = null;
+      let lastError: unknown = null;
       try {
-        let cleanPath = sourceRef.trim();
-        if (cleanPath.startsWith('file://')) {
-          cleanPath = decodeURIComponent(new URL(cleanPath).pathname);
+        if (explicitArtifactName) {
+          // Explicit artifactName always wins over the workspace path fallback.
+          loadedHtml = await loadArtifact();
+          if (loadedHtml === null) {
+            try {
+              loadedHtml = await loadWorkspace();
+            } catch (err) {
+              lastError = err;
+            }
+          }
+        } else if (workspaceSourceRef) {
+          // src / uri are workspace-oriented paths: try workspace first, then artifact fallback.
+          try {
+            loadedHtml = await loadWorkspace();
+          } catch (err) {
+            lastError = err;
+          }
+          if (loadedHtml === null) {
+            loadedHtml = await loadArtifact();
+          }
         }
-        if (effectiveWorkspace && cleanPath.startsWith(effectiveWorkspace)) {
-          cleanPath = cleanPath.slice(effectiveWorkspace.length).replace(/^\/+/, '');
+        if (cancelled) return;
+        if (loadedHtml !== null) {
+          setFetchedHtml(loadedHtml);
+          setLoadError(null);
+        } else {
+          setLoadError(lastError instanceof Error ? lastError.message : '无法加载 HTML 视图');
         }
-        const fileRes = await api.readWorkspaceFile(effectiveHostId, effectiveWorkspace, cleanPath);
-        if (!cancelled) setFetchedHtml(fileRes.content || '');
       } catch (err) {
         if (!cancelled) {
           setLoadError(err instanceof Error ? err.message : '无法加载 HTML 视图');
@@ -324,8 +394,10 @@ export function GenUiFrame({
   }, [
     providedHtml,
     sourceRef,
+    workspaceSourceRef,
+    explicitArtifactName,
+    artifactCandidates,
     effectiveSessionId,
-    derivedArtifactName,
     effectiveHostId,
     effectiveWorkspace,
     reloadNonce,
@@ -351,7 +423,7 @@ export function GenUiFrame({
     try {
       iframeRef.current?.contentWindow?.postMessage(
         {
-          type: 'agy-genui-theme',
+          type: 'endlink-genui-theme',
           theme: resolvedTheme,
           tokens,
         },
@@ -371,7 +443,11 @@ export function GenUiFrame({
       if (!iframeRef.current || ev.source !== iframeRef.current.contentWindow) return;
       const d = ev.data as { type?: string; frameId?: string; height?: number } | null;
       if (!d || typeof d !== 'object') return;
-      if (d.type === 'agy-genui-resize' && d.frameId === frameId && typeof d.height === 'number') {
+      if (
+        (d.type === 'endlink-genui-resize' || d.type === 'agy-genui-resize') &&
+        d.frameId === frameId &&
+        typeof d.height === 'number'
+      ) {
         const next = Math.max(72, Math.ceil(d.height) + 4);
         setMeasuredHeight(next);
       }
@@ -388,11 +464,18 @@ export function GenUiFrame({
       onOpenInAux();
       return;
     }
-    if (derivedArtifactName) {
+    if (explicitArtifactName) {
       store.openAuxPane('artifacts', {
-        artifactName: derivedArtifactName,
-        label: title || derivedArtifactName,
+        artifactName: explicitArtifactName,
+        label: title || explicitArtifactName,
       });
+    } else if (workspaceSourceRef) {
+      let cleanPath = cleanUriToPath(workspaceSourceRef);
+      const wsRoot = effectiveWorkspace ? effectiveWorkspace.replace(/\/+$/, '') : '';
+      if (wsRoot && cleanPath.startsWith(`${wsRoot}/`)) {
+        cleanPath = cleanPath.slice(wsRoot.length).replace(/^\/+/, '');
+      }
+      store.openAuxPane('files', cleanPath);
     } else {
       store.openAuxPane('artifacts');
     }
@@ -472,7 +555,7 @@ export function GenUiFrame({
           pushThemeToFrame();
           window.setTimeout(() => {
             try {
-              iframeRef.current?.contentWindow?.postMessage({ type: 'agy-genui-ping' }, '*');
+              iframeRef.current?.contentWindow?.postMessage({ type: 'endlink-genui-ping' }, '*');
             } catch {
               // ignore
             }

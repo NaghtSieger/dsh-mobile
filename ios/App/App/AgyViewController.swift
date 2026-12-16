@@ -17,15 +17,69 @@ private func mapAuthorizationStatus(_ status: UNAuthorizationStatus) -> String {
 }
 
 /// Shared UNUserNotificationCenterDelegate routing foreground presentations & user tap actions
-/// to both `LocalNotifications` and `PushNotifications` Capacitor JS plugins.
-private final class AgyNotificationCenterRouter: NSObject, UNUserNotificationCenterDelegate {
-    weak var localPlugin: AgyLocalNotificationsPlugin?
-    weak var pushPlugin: AgyPushNotificationsPlugin?
+/// to both `LocalNotifications` and `PushNotifications` Capacitor JS plugins, with cold-start buffering.
+final class EndlinkNotificationCenterRouter: NSObject, UNUserNotificationCenterDelegate {
+    static let shared = EndlinkNotificationCenterRouter()
 
-    func attach(localPlugin: AgyLocalNotificationsPlugin, pushPlugin: AgyPushNotificationsPlugin) {
+    weak var localPlugin: EndlinkLocalNotificationsPlugin?
+    weak var pushPlugin: EndlinkPushNotificationsPlugin?
+    private var pendingLocalEvents: [(event: String, data: JSObject)] = []
+    private var pendingPushEvents: [(event: String, data: JSObject)] = []
+
+    func install() {
+        UNUserNotificationCenter.current().delegate = self
+    }
+
+    func attach(localPlugin: EndlinkLocalNotificationsPlugin, pushPlugin: EndlinkPushNotificationsPlugin) {
         self.localPlugin = localPlugin
         self.pushPlugin = pushPlugin
         UNUserNotificationCenter.current().delegate = self
+
+        if !pendingLocalEvents.isEmpty {
+            let queued = pendingLocalEvents
+            pendingLocalEvents.removeAll()
+            for item in queued {
+                localPlugin.notifyListeners(item.event, data: item.data, retainUntilConsumed: true)
+            }
+        }
+        if !pendingPushEvents.isEmpty {
+            let queued = pendingPushEvents
+            pendingPushEvents.removeAll()
+            for item in queued {
+                pushPlugin.notifyListeners(item.event, data: item.data, retainUntilConsumed: true)
+            }
+        }
+    }
+
+    private func isLocalNotification(_ req: UNNotificationRequest) -> Bool {
+        let userInfo = req.content.userInfo
+        return (userInfo["__dshLocal"] as? Bool) == true
+            || (userInfo["__agyLocal"] as? Bool) == true
+            || !(req.trigger is UNPushNotificationTrigger)
+    }
+
+    private func extractLocalExtra(_ userInfo: [AnyHashable: Any]) -> JSObject {
+        let extraDict = (userInfo["__dshExtra"] as? [AnyHashable: Any])
+            ?? (userInfo["__agyExtra"] as? [AnyHashable: Any])
+        return JSTypes.coerceDictionaryToJSObject(extraDict) ?? [:]
+    }
+
+    private func extractLocalId(_ userInfo: [AnyHashable: Any], fallbackIdentifier: String) -> Int {
+        return (userInfo["__dshId"] as? Int)
+            ?? (userInfo["__agyId"] as? Int)
+            ?? Int(fallbackIdentifier)
+            ?? 0
+    }
+
+    private func presentationOptions() -> UNNotificationPresentationOptions {
+        if let configured = pushPlugin?.getConfig().getArray("presentationOptions") as? [String], !configured.isEmpty {
+            var opts: UNNotificationPresentationOptions = []
+            if configured.contains("alert") || configured.contains("banner") { opts.insert(.banner) }
+            if configured.contains("badge") { opts.insert(.badge) }
+            if configured.contains("sound") { opts.insert(.sound) }
+            if !opts.isEmpty { return opts }
+        }
+        return [.banner, .badge, .sound]
     }
 
     func userNotificationCenter(_ center: UNUserNotificationCenter,
@@ -34,37 +88,36 @@ private final class AgyNotificationCenterRouter: NSObject, UNUserNotificationCen
         let req = notification.request
         let content = req.content
         let userInfo = content.userInfo
-        let isLocal = (userInfo["__agyLocal"] as? Bool) == true || !(req.trigger is UNPushNotificationTrigger)
+        let isLocal = isLocalNotification(req)
 
         if isLocal {
-            let extraDict = userInfo["__agyExtra"] as? [AnyHashable: Any]
-            let extraObj = JSTypes.coerceDictionaryToJSObject(extraDict) ?? [:]
-            let numId = (userInfo["__agyId"] as? Int) ?? Int(req.identifier) ?? 0
-            localPlugin?.notifyListeners(
-                "localNotificationReceived",
-                data: [
-                    "id": numId,
-                    "title": content.title,
-                    "body": content.body,
-                    "extra": extraObj
-                ],
-                retainUntilConsumed: true
-            )
+            let payload: JSObject = [
+                "id": extractLocalId(userInfo, fallbackIdentifier: req.identifier),
+                "title": content.title,
+                "body": content.body,
+                "extra": extractLocalExtra(userInfo)
+            ]
+            if let plugin = localPlugin {
+                plugin.notifyListeners("localNotificationReceived", data: payload, retainUntilConsumed: true)
+            } else {
+                pendingLocalEvents.append(("localNotificationReceived", payload))
+            }
         } else {
             let dataObj = JSTypes.coerceDictionaryToJSObject(userInfo) ?? [:]
-            pushPlugin?.notifyListeners(
-                "pushNotificationReceived",
-                data: [
-                    "id": req.identifier,
-                    "title": content.title,
-                    "body": content.body,
-                    "data": dataObj
-                ],
-                retainUntilConsumed: true
-            )
+            let payload: JSObject = [
+                "id": req.identifier,
+                "title": content.title,
+                "body": content.body,
+                "data": dataObj
+            ]
+            if let plugin = pushPlugin {
+                plugin.notifyListeners("pushNotificationReceived", data: payload, retainUntilConsumed: true)
+            } else {
+                pendingPushEvents.append(("pushNotificationReceived", payload))
+            }
         }
 
-        completionHandler([.banner, .badge, .sound])
+        completionHandler(presentationOptions())
     }
 
     func userNotificationCenter(_ center: UNUserNotificationCenter,
@@ -83,48 +136,47 @@ private final class AgyNotificationCenterRouter: NSObject, UNUserNotificationCen
             actionId = response.actionIdentifier
         }
 
-        let isLocal = (userInfo["__agyLocal"] as? Bool) == true || !(req.trigger is UNPushNotificationTrigger)
+        let isLocal = isLocalNotification(req)
         if isLocal {
-            let extraDict = userInfo["__agyExtra"] as? [AnyHashable: Any]
-            let extraObj = JSTypes.coerceDictionaryToJSObject(extraDict) ?? [:]
-            let numId = (userInfo["__agyId"] as? Int) ?? Int(req.identifier) ?? 0
-            localPlugin?.notifyListeners(
-                "localNotificationActionPerformed",
-                data: [
-                    "actionId": actionId,
-                    "notification": [
-                        "id": numId,
-                        "title": content.title,
-                        "body": content.body,
-                        "extra": extraObj
-                    ] as JSObject
-                ],
-                retainUntilConsumed: true
-            )
+            let payload: JSObject = [
+                "actionId": actionId,
+                "notification": [
+                    "id": extractLocalId(userInfo, fallbackIdentifier: req.identifier),
+                    "title": content.title,
+                    "body": content.body,
+                    "extra": extractLocalExtra(userInfo)
+                ] as JSObject
+            ]
+            if let plugin = localPlugin {
+                plugin.notifyListeners("localNotificationActionPerformed", data: payload, retainUntilConsumed: true)
+            } else {
+                pendingLocalEvents.append(("localNotificationActionPerformed", payload))
+            }
         } else {
             let dataObj = JSTypes.coerceDictionaryToJSObject(userInfo) ?? [:]
-            pushPlugin?.notifyListeners(
-                "pushNotificationActionPerformed",
-                data: [
-                    "actionId": actionId,
-                    "notification": [
-                        "id": req.identifier,
-                        "title": content.title,
-                        "body": content.body,
-                        "data": dataObj
-                    ] as JSObject
-                ],
-                retainUntilConsumed: true
-            )
+            let payload: JSObject = [
+                "actionId": actionId,
+                "notification": [
+                    "id": req.identifier,
+                    "title": content.title,
+                    "body": content.body,
+                    "data": dataObj
+                ] as JSObject
+            ]
+            if let plugin = pushPlugin {
+                plugin.notifyListeners("pushNotificationActionPerformed", data: payload, retainUntilConsumed: true)
+            } else {
+                pendingPushEvents.append(("pushNotificationActionPerformed", payload))
+            }
         }
 
         completionHandler()
     }
 }
 
-@objc(AgyLocalNotificationsPlugin)
-final class AgyLocalNotificationsPlugin: CAPPlugin, CAPBridgedPlugin {
-    let identifier = "AgyLocalNotificationsPlugin"
+@objc(EndlinkLocalNotificationsPlugin)
+final class EndlinkLocalNotificationsPlugin: CAPPlugin, CAPBridgedPlugin {
+    let identifier = "EndlinkLocalNotificationsPlugin"
     let jsName = "LocalNotifications"
     let pluginMethods: [CAPPluginMethod] = [
         CAPPluginMethod(name: "checkPermissions", returnType: CAPPluginReturnPromise),
@@ -179,11 +231,11 @@ final class AgyLocalNotificationsPlugin: CAPPlugin, CAPBridgedPlugin {
             content.sound = .default
 
             var userInfo: [String: Any] = [
-                "__agyLocal": true,
-                "__agyId": intId
+                "__dshLocal": true,
+                "__dshId": intId
             ]
             if let extra = item["extra"] as? [String: Any] {
-                userInfo["__agyExtra"] = extra
+                userInfo["__dshExtra"] = extra
             }
             content.userInfo = userInfo
 
@@ -236,7 +288,10 @@ final class AgyLocalNotificationsPlugin: CAPPlugin, CAPBridgedPlugin {
     @objc func getPending(_ call: CAPPluginCall) {
         UNUserNotificationCenter.current().getPendingNotificationRequests { requests in
             let list: JSArray = requests.map { req in
-                let numId = (req.content.userInfo["__agyId"] as? Int) ?? Int(req.identifier) ?? 0
+                let numId = (req.content.userInfo["__dshId"] as? Int)
+                    ?? (req.content.userInfo["__agyId"] as? Int)
+                    ?? Int(req.identifier)
+                    ?? 0
                 return [
                     "id": numId,
                     "title": req.content.title,
@@ -253,9 +308,9 @@ final class AgyLocalNotificationsPlugin: CAPPlugin, CAPBridgedPlugin {
     }
 }
 
-@objc(AgyPushNotificationsPlugin)
-final class AgyPushNotificationsPlugin: CAPPlugin, CAPBridgedPlugin {
-    let identifier = "AgyPushNotificationsPlugin"
+@objc(EndlinkPushNotificationsPlugin)
+final class EndlinkPushNotificationsPlugin: CAPPlugin, CAPBridgedPlugin {
+    let identifier = "EndlinkPushNotificationsPlugin"
     let jsName = "PushNotifications"
     let pluginMethods: [CAPPluginMethod] = [
         CAPPluginMethod(name: "checkPermissions", returnType: CAPPluginReturnPromise),
@@ -340,7 +395,7 @@ final class AgyPushNotificationsPlugin: CAPPlugin, CAPBridgedPlugin {
 /// - Registers native `LocalNotifications` & `PushNotifications` CAPBridgedPlugin instances
 /// - Locks edge-to-edge full-screen content inset (`never`) so CSS safe-area insets are pixel-accurate
 /// - Enables WebKit remote inspector in DEBUG builds
-final class AgyViewController: CAPBridgeViewController {
+final class EndlinkViewController: CAPBridgeViewController {
     private static let dynamicCanvasBg = UIColor { traitCollection in
         if traitCollection.userInterfaceStyle == .light {
             return UIColor(red: 248.0 / 255.0, green: 250.0 / 255.0, blue: 252.0 / 255.0, alpha: 1.0)
@@ -348,13 +403,11 @@ final class AgyViewController: CAPBridgeViewController {
         return UIColor(red: 7.0 / 255.0, green: 9.0 / 255.0, blue: 13.0 / 255.0, alpha: 1.0)
     }
 
-    private let notificationRouter = AgyNotificationCenterRouter()
-
     override func capacitorDidLoad() {
         super.capacitorDidLoad()
-        let localPlugin = AgyLocalNotificationsPlugin()
-        let pushPlugin = AgyPushNotificationsPlugin()
-        notificationRouter.attach(localPlugin: localPlugin, pushPlugin: pushPlugin)
+        let localPlugin = EndlinkLocalNotificationsPlugin()
+        let pushPlugin = EndlinkPushNotificationsPlugin()
+        EndlinkNotificationCenterRouter.shared.attach(localPlugin: localPlugin, pushPlugin: pushPlugin)
         bridge?.registerPluginInstance(localPlugin)
         bridge?.registerPluginInstance(pushPlugin)
     }
@@ -393,8 +446,12 @@ final class AgyViewController: CAPBridgeViewController {
     private func applyAdaptiveAppearance() {
         let isLight = traitCollection.userInterfaceStyle == .light
         self.statusBarStyle = isLight ? .darkContent : .lightContent
+        setNeedsStatusBarAppearanceUpdate()
         view.backgroundColor = Self.dynamicCanvasBg
         webView?.backgroundColor = Self.dynamicCanvasBg
         webView?.scrollView.backgroundColor = Self.dynamicCanvasBg
     }
 }
+
+/// Backward-compatible alias
+typealias AgyViewController = EndlinkViewController

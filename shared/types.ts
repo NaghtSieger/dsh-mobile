@@ -84,6 +84,7 @@ export interface HostRuntimeState {
   cliVersion?: string;
   desktopVersion?: string;
   muxConnected?: boolean;
+  hasShellAccess?: boolean;
   lastError?: string;
   checkedAt: string;
 }
@@ -146,6 +147,7 @@ export interface ProjectItem {
 }
 
 export interface CloneWorkspaceRequest {
+  hostId?: string;
   sourceMode: 'git_url' | 'local_bundle';
   gitUrl?: string;
   localPath?: string;
@@ -164,6 +166,12 @@ export interface ImageAttachment {
   /** Base64 data (without data: prefix) for uploads, or omitted when url/path is used */
   data?: string;
   mimeType: string;
+  mediaType?: string;
+  attachmentId?: string;
+  bytes?: number;
+  width?: number;
+  height?: number;
+  originalDimensions?: { width: number; height: number };
   name?: string;
   /** Local/remote path or proxied /api/media URL */
   path?: string;
@@ -234,6 +242,9 @@ export interface FileAttachment {
   mimeType: string;
   textContent?: string;
   data?: string;
+  receiptId?: string;
+  attachmentId?: string;
+  bytes?: number;
   size: number;
 }
 
@@ -603,7 +614,8 @@ export interface A2UICardData {
   deleteSurface?: string;
   answered?: boolean;
   isAsk?: boolean;
-  askStatus?: 'pending' | 'submitted' | 'skipped' | 'timeout';
+  askStatus?: 'pending' | 'submitted' | 'answered' | 'skipped' | 'timeout' | 'timed_out';
+  askToken?: string;
   title?: string;
   /** Compiled A2UI 1.0 JSON messages (from DSH dsh-genui-a2ui meta.messages) */
   messages?: unknown[];
@@ -677,8 +689,10 @@ export interface GoalSnapshot {
   phase: GoalPhase;
   armed?: boolean;
   round?: number;
+  roundsStarted?: number;
   maxGoalRounds?: number;
   blockedReason?: string;
+  blockedReasonCode?: string;
   updatedAt?: string;
 }
 
@@ -724,6 +738,8 @@ export interface AgentPresetEntry {
   description?: string;
   trust?: string;
   builtin?: boolean;
+  isDefault?: boolean;
+  broken?: boolean;
   active?: boolean;
 }
 
@@ -831,8 +847,11 @@ export interface SessionUsageStats {
   inputTokens?: number;
   outputTokens?: number;
   cachedReadTokens?: number;
+  cacheReadTokens?: number;
   cachedWriteTokens?: number;
+  cacheWriteTokens?: number;
   thoughtTokens?: number;
+  reasoningTokens?: number;
   totalTokens?: number;
   cwmEstTokens?: number;
   autoCompactThreshold?: number;
@@ -851,6 +870,10 @@ export interface McpAppCardInstance {
 
 export interface ChatMessage {
   id: string;
+  /** Original DSH host MessageData.id for feedback/reference correlation */
+  hostMessageId?: string;
+  /** Sequence number from DSH event log */
+  seq?: number;
   role: 'user' | 'assistant';
   time: string;
   timestamp?: string;
@@ -1169,6 +1192,7 @@ export interface ModelInfo {
   availableEfforts?: string[];
   remainingPercent?: number;
   remoteAvailable?: boolean;
+  isDefault?: boolean;
   source?: 'dsh' | 'cli' | 'acp';
 }
 
@@ -1922,6 +1946,7 @@ export interface SendPromptRequest {
 export interface UpdateSessionRequest {
   title?: string;
   archived?: boolean;
+  stopActivity?: boolean;
   pinned?: boolean;
   starred?: boolean;
   unread?: boolean;

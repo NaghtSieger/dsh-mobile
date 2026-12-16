@@ -1,4 +1,4 @@
-# DSH Mobile
+# ENDLINK (`dsh-mobile`)
 
 面向 **iOS 优先 / Android 就绪** 的 **DeepSeek Harness (DSH)** 移动端与多端全功能控制台。  
 基于 DSH 原生 HTTP / WebSocket `/api/mux` 协议构建，支持本机直连、Tailscale / Relay 远程中继、`dsh-peer://` 配对与 SSH 工作区辅助，无需修改 DSH 核心代码即可获得与桌面端对齐的完整能力（Goals 生命周期、Plan Mode、Todos、Subagent 树、Agent & Permission Presets、A2UI 交互卡片、MCP Apps、Files / Git / Terminal / Artifacts / Preview 辅助工作台）。
@@ -60,7 +60,7 @@ systemctl --user status dsh-mobile.service
 
 ## 2. 接入 DSH 宿主（多端零侵入）
 
-DSH Mobile BFF 支持同时纳管多个 DSH 宿主：
+ENDLINK BFF 支持同时纳管多个 DSH 宿主：
 - **本机自动发现 (`local`)**：自动探测本机运行中的 DSH Web / Desktop 进程及其 Launch Token。
 - **DSH 直连 (`dsh-direct`)**：粘贴 Launch URL（`http://<host>:<port>/?token=...`）自动换取 HttpOnly Session Cookie 并建立 `/api/mux` 长连接。
 - **DSH Relay 中继 (`dsh-relay`)**：通过 Relay URL 与 Relay Token 接入跨网宿主。
@@ -88,7 +88,7 @@ DSH Mobile BFF 支持同时纳管多个 DSH 宿主：
 > 说明：
 > - 脚本会先检测 `tailscale serve status --json`。如果本机 `443` 已被其他服务占用，会自动避让至 `8443` / `10000` 等安全端口，绝不覆盖现有服务。
 > - 如需指定自定义端口：`./scripts/setup-tailscale-https.sh --https-port 8443`
-> - 如需单独关闭 DSH Mobile 的反代端口：`./scripts/setup-tailscale-https.sh --off`
+> - 如需单独关闭 ENDLINK 的反代端口：`./scripts/setup-tailscale-https.sh --off`
 
 ### 第二步：随时在终端打印配对二维码
 
@@ -106,7 +106,7 @@ node scripts/show-qr.mjs
 1. iPhone 打开 **Tailscale** 并确认已连接同一 Tailnet。
 2. 用 iPhone 系统相机扫描终端二维码（或直接在 Safari 打开配对链接），页面会自动保存服务器地址与 Token 并从地址栏抹除凭据。
 3. 在 Safari 点击底部 **分享** 按钮 → **添加到主屏幕** → 点击 **添加**。
-4. 从桌面 **DSH Mobile** 图标启动，即进入全屏安全区适配模式（支持刘海屏 / 灵动岛、PRTS 终端暗 / 莱茵档案亮 / DSH Dark / DSH Light / Adaptive 五套主题）。
+4. 从桌面 **ENDLINK** 图标启动，即进入全屏安全区适配模式（支持刘海屏 / 灵动岛、ENDLINK 终端暗 / ENDLINK 档案亮 / DSH 深色 / DSH 浅色 / 跟随系统五套主题）。
 
 ---
 
@@ -115,7 +115,7 @@ node scripts/show-qr.mjs
 iOS 16.4+ 要求站点满足 **HTTPS** 且通过 **主屏幕 PWA 图标** 打开才允许订阅 Web Push：
 
 1. 确保通过 Tailscale HTTPS 地址打开并已添加到主屏幕。
-2. 从桌面图标启动 DSH Mobile → 打开 **设置** → **通知、提示音与语音** → 打开 **锁屏 Web Push 推送**，在系统弹窗中点击 **允许**。
+2. 从桌面图标启动 ENDLINK → 打开 **设置** → **通知、提示音与语音** → 打开 **锁屏 Web Push 推送**，在系统弹窗中点击 **允许**。
 3. 点击 **测试推送**，锁屏状态下即可收到测试通知。
 4. 此后当远端 DSH 会话触发 **工具权限审批 (`approval_required`)**、**A2UI 交互询问** 或 **长任务完成** 时，iPhone 会直接弹出锁屏提醒，点击即可跳转至对应会话处理。
 
@@ -140,6 +140,7 @@ npx cap open ios
 ### 命令行手动验证 Simulator 编译
 
 ```bash
+npx cap sync ios
 xcodebuild \
   -project ios/App/App.xcodeproj \
   -scheme App \
@@ -178,6 +179,10 @@ xcodebuild \
 | `DSH_MOBILE_HOST` | `0.0.0.0` | 后端绑定地址 |
 | `DSH_MOBILE_DATA_DIR` | `~/.dsh-mobile` | 凭据、VAPID、主机列表与日志存储目录 |
 | `DSH_MOBILE_HTTPS_PORT` | 自动（优先 `443`，冲突自动避让） | `setup-tailscale-https.sh` 的默认 HTTPS 端口 |
+| `DSH_MOBILE_TRUST_TAILSCALE` | `1`（设 `0` 禁用） | 信任本地 `tailscale serve` 透传的 `Tailscale-User-Login` 自动鉴权 |
+| `DSH_CORS_ORIGINS` | — | 额外允许跨域的 Origin 白名单（逗号分隔） |
+| `DSH_MOBILE_DEFAULT_DSH_URL` | `http://127.0.0.1:3080` | 首次初始化默认本地 DSH 地址 |
+| `ENDLINK_STT_COMMAND` | — | 自定义本地语音转写命令（兼容旧 `AGY_STT_COMMAND`） |
 | `scripts/setup-tailscale-https.sh` | — | Tailscale HTTPS 冲突检测与一键反代脚本 |
 | `scripts/show-qr.mjs` | — | 终端零依赖 Unicode 配对二维码生成器 |
 | `scripts/install-daemon.sh` | — | macOS LaunchAgent (`com.local.dsh-mobile`) 安装器 |

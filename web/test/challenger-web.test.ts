@@ -14,7 +14,7 @@ import {
   normalizeCortexStepKind,
   parseDiffForView,
 } from '../src/parityHelpers.ts';
-import { bucketOfficialSessions } from '../src/utils.ts';
+import { bucketOfficialSessions, SAFE_MARKDOWN_URI_REGEXP } from '../src/utils.ts';
 import { MobileStore } from '../../server/src/store.ts';
 import { HostExecutor } from '../../server/src/ssh-exec.ts';
 import { DshGatewayManager } from '../../server/src/dsh-gateway.ts';
@@ -173,11 +173,11 @@ test('DshApiClient saveSkill and deleteSkill round-trip non-empty updated list a
 });
 
 test('parseShellArgs and formatShellArgs preserve quoted paths with spaces and escaped quotes (ECO-MCP-01)', () => {
-  const parsed = parseShellArgs(`-y @modelcontextprotocol/server-filesystem "/Users/raphael/My Projects/agy" '--flag=a b' path\\ with\\ space`);
+  const parsed = parseShellArgs(`-y @modelcontextprotocol/server-filesystem "/Users/raphael/Projects/dsh-mobile" '--flag=a b' path\\ with\\ space`);
   assert.deepEqual(parsed, [
     '-y',
     '@modelcontextprotocol/server-filesystem',
-    '/Users/raphael/My Projects/agy',
+    '/Users/raphael/Projects/dsh-mobile',
     '--flag=a b',
     'path with space',
   ]);
@@ -221,21 +221,43 @@ test('formatQuotaCountdown and formatBurnForecast render Xd Xh Xm countdowns and
   assert.equal(ample, '预计重置前充足');
 });
 
-test('Track 5 PWA Service Worker, Manifest, Viewport, iOS adaptive shell, and Ecosystem UI contracts hold', () => {
+test('SAFE_MARKDOWN_URI_REGEXP permits dshmobile:// deep links alongside legacy agymobile:// and blocks javascript:', () => {
+  assert.equal(
+    SAFE_MARKDOWN_URI_REGEXP.test('dshmobile://session/conv-1?approval=approval-1&question=question-1'),
+    true,
+  );
+  assert.equal(SAFE_MARKDOWN_URI_REGEXP.test('dshmobile://pair?url=https%3A%2F%2Fsrv.example&token=tok'), true);
+  assert.equal(SAFE_MARKDOWN_URI_REGEXP.test('agymobile://session/conv-legacy'), true);
+  assert.equal(SAFE_MARKDOWN_URI_REGEXP.test('javascript:alert(1)'), false);
+});
+
+test('Track 5 ENDLINK PWA Service Worker, Manifest, Viewport, iOS adaptive shell, and Ecosystem UI contracts hold', () => {
   const repoRoot = path.resolve(import.meta.dirname, '..', '..');
 
   const swJs = fs.readFileSync(path.join(repoRoot, 'web/public/sw.js'), 'utf8');
+  assert.ok(swJs.includes("const CACHE_NAME = 'endlink-shell-v4'"), 'sw.js must use the ENDLINK v4 shell cache');
+  assert.ok(swJs.includes('ENDLINK'), 'sw.js must use ENDLINK branding');
   assert.ok(swJs.includes('./icons/icon-192.png'), 'sw.js must precache icon-192.png');
   assert.ok(swJs.includes('approvalId: payload.approvalId'), 'sw.js must preserve approvalId in notification data');
   assert.ok(swJs.includes('questionId: payload.questionId'), 'sw.js must preserve questionId in notification data');
   assert.ok(swJs.includes("action: 'approve'") && swJs.includes("action: 'deny'"), 'sw.js must expose approve/deny actions');
 
   const manifest = JSON.parse(fs.readFileSync(path.join(repoRoot, 'web/public/manifest.webmanifest'), 'utf8')) as {
+    name?: string;
+    short_name?: string;
     orientation?: string;
   };
+  assert.equal(manifest.name, 'ENDLINK', 'manifest.webmanifest must use ENDLINK name');
+  assert.equal(manifest.short_name, 'ENDLINK', 'manifest.webmanifest must use ENDLINK short_name');
   assert.equal(manifest.orientation, 'any', 'manifest.webmanifest must unlock orientation: any');
 
   const indexHtml = fs.readFileSync(path.join(repoRoot, 'web/index.html'), 'utf8');
+  assert.ok(indexHtml.includes('<title>ENDLINK'), 'web/index.html must use ENDLINK title');
+  assert.ok(
+    indexHtml.includes('name="apple-mobile-web-app-title" content="ENDLINK"'),
+    'web/index.html must use ENDLINK apple-mobile-web-app-title',
+  );
+  assert.ok(indexHtml.includes('./manifest.webmanifest?v=4'), 'web/index.html must link the v4 ENDLINK manifest');
   assert.ok(!indexHtml.includes('user-scalable=no'), 'web/index.html must not block pinch-zoom');
 
   const indexCss = fs.readFileSync(path.join(repoRoot, 'web/src/index.css'), 'utf8');
@@ -269,5 +291,49 @@ test('Track 5 PWA Service Worker, Manifest, Viewport, iOS adaptive shell, and Ec
   assert.ok(entitlements.includes('aps-environment'), 'App.entitlements must declare aps-environment');
 
   const swiftVc = fs.readFileSync(path.join(repoRoot, 'ios/App/App/AgyViewController.swift'), 'utf8');
-  assert.ok(swiftVc.includes('userInterfaceStyle == .light'), 'AgyViewController.swift must adapt to light/dark userInterfaceStyle');
+  assert.ok(
+    swiftVc.includes('final class EndlinkViewController: CAPBridgeViewController'),
+    'iOS bridge must define EndlinkViewController',
+  );
+  assert.ok(
+    swiftVc.includes('userInterfaceStyle == .light'),
+    'EndlinkViewController must adapt to light/dark userInterfaceStyle',
+  );
+  assert.ok(
+    swiftVc.includes('typealias AgyViewController = EndlinkViewController'),
+    'legacy AgyViewController alias must remain for compatibility',
+  );
+
+  const sceneDelegate = fs.readFileSync(path.join(repoRoot, 'ios/App/App/SceneDelegate.swift'), 'utf8');
+  assert.ok(sceneDelegate.includes('EndlinkViewController()'), 'SceneDelegate must root EndlinkViewController');
+
+  const splashDir = path.join(repoRoot, 'ios/App/App/Assets.xcassets/Splash.imageset');
+  const splash = JSON.parse(fs.readFileSync(path.join(splashDir, 'Contents.json'), 'utf8')) as {
+    images?: Array<{
+      filename?: string;
+      scale?: string;
+      appearances?: Array<{ appearance?: string; value?: string }>;
+    }>;
+  };
+  const splashImages = splash.images || [];
+  const lightEntries = splashImages.filter((img) => !img.appearances || img.appearances.length === 0);
+  const darkEntries = splashImages.filter((img) =>
+    img.appearances?.some((app) => app.appearance === 'luminosity' && app.value === 'dark'),
+  );
+  assert.deepEqual(
+    lightEntries.map((img) => img.filename).sort(),
+    ['splash-light-1x.png', 'splash-light-2x.png', 'splash-light-3x.png'],
+    'Splash.imageset must include light splash entries for 1x/2x/3x',
+  );
+  assert.deepEqual(
+    darkEntries.map((img) => img.filename).sort(),
+    ['splash-2732x2732-1.png', 'splash-2732x2732-2.png', 'splash-2732x2732.png'],
+    'Splash.imageset must include dark luminosity splash entries for 1x/2x/3x',
+  );
+  for (const img of splashImages) {
+    assert.ok(
+      img.filename && fs.existsSync(path.join(splashDir, img.filename)),
+      `Splash.imageset referenced file ${img.filename} must exist`,
+    );
+  }
 });

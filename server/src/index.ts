@@ -40,7 +40,7 @@ export async function startServer() {
   const scheduleBridge = new DshScheduleBridge(store, gateway);
   const artifactWatcher = new DshArtifactWatcher(gateway);
   const gitInspector = new GitInspector(executor);
-  const mediaProxy = new MediaProxy(executor);
+  const mediaProxy = new MediaProxy(executor, { gateway, store });
   const pushService = new PushService(store);
   const terminalManager = new TerminalManager(executor, {
     getShellSetupScript: () => store.getSettings().shellSetupScript || '',
@@ -68,12 +68,12 @@ export async function startServer() {
 
   const port = await server.start();
   const pairInfo = await server.getPairInfo();
-  console.log(`[dsh-mobile] listening on ${process.env.DSH_MOBILE_HOST ?? '0.0.0.0'}:${port}`);
-  console.log(`[dsh-mobile] local: ${pairInfo.localUrl}`);
+  console.log(`[endlink] listening on ${process.env.DSH_MOBILE_HOST ?? '0.0.0.0'}:${port}`);
+  console.log(`[endlink] local: ${pairInfo.localUrl}`);
   if (pairInfo.tailscaleHttpsUrl) {
-    console.log(`[dsh-mobile] tailscale: ${pairInfo.tailscaleHttpsUrl}`);
+    console.log(`[endlink] tailscale: ${pairInfo.tailscaleHttpsUrl}`);
   }
-  console.log(`[dsh-mobile] data dir: ${store.dataDir}`);
+  console.log(`[endlink] data dir: ${store.dataDir}`);
 
   // Background host connection & catalog warm-up without blocking server listen
   void (async () => {
@@ -89,12 +89,12 @@ export async function startServer() {
         ]);
       }
     } catch (err) {
-      console.error('[dsh-mobile] initial warm-up error:', err);
+      console.error('[endlink] initial warm-up error:', err);
     }
   })();
 
   const shutdown = async () => {
-    console.log('[dsh-mobile] shutting down...');
+    console.log('[endlink] shutting down...');
     terminalManager.shutdownAll();
     gateway.shutdownAll();
     await server.close();
@@ -124,7 +124,7 @@ if (
   entryArg.endsWith(`${path.sep}server${path.sep}src${path.sep}index.ts`)
 ) {
   void startServer().catch((err) => {
-    console.error('[dsh-mobile] fatal startup error:', err);
+    console.error('[endlink] fatal startup error:', err);
     process.exit(1);
   });
 }

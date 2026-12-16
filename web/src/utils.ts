@@ -53,7 +53,7 @@ export function parsePairingPayload(raw: string): { url?: string; token?: string
     }
   }
 
-  // 2. URL containing #pair=<base64url>, ?pair=<base64url>, ?token=<token>, or agymobile://pair?url=...&token=...
+  // 2. URL containing #pair=<base64url>, ?pair=<base64url>, ?token=<token>, or dshmobile/agymobile://pair?url=...&token=...
   try {
     const u = new URL(text);
     const hash = u.hash.replace(/^#/, '');
@@ -168,6 +168,178 @@ export function rewriteLocalMediaInMarkdown(
     },
   );
   return out;
+}
+
+// ==================== DSH MEME CATALOG & `[表情: ...]` RENDERING ====================
+export interface DshMemeCatalogItem {
+  path: string;
+  caption?: string;
+  keywords?: string;
+  tag?: string;
+  url?: string;
+}
+
+interface MemeIndexEntry {
+  url: string;
+  caption: string;
+  keywords: string;
+  file_name: string;
+  tag: string;
+}
+
+const DSH_MEME_PATTERN = /\[表情\s*[:：]\s*([^\]]+)\](?:\((https?:\/\/[^\s)]+)\))?/g;
+let memeCatalogItems: MemeIndexEntry[] = [];
+const memeCaptionIndex = new Map<string, string>();
+const memeKeywordIndex = new Map<string, string>();
+
+function foldMemeCaption(value: string): string {
+  return String(value || '')
+    .trim()
+    .replace(/[\u201c\u201d\u2018\u2019\u300c\u300d\u300e\u300f\u00ab\u00bb]/g, '"')
+    .replace(/\s+/g, ' ');
+}
+
+function looseMemeCaption(value: string): string {
+  return foldMemeCaption(value).replace(/["'\s]/g, '');
+}
+
+function addMemeIndexKey(map: Map<string, string>, key: string | undefined, url: string) {
+  const raw = String(key || '').trim();
+  if (!raw) return;
+  const forms = new Set([
+    raw,
+    raw.toLowerCase(),
+    foldMemeCaption(raw),
+    foldMemeCaption(raw).toLowerCase(),
+    looseMemeCaption(raw),
+    looseMemeCaption(raw).toLowerCase(),
+  ]);
+  for (const form of forms) {
+    if (form && !map.has(form)) map.set(form, url);
+  }
+}
+
+/** Populate the in-memory meme catalog used by `[表情: ...]` rendering. */
+export function setMemeCatalog(items: DshMemeCatalogItem[]): void {
+  memeCatalogItems = [];
+  memeCaptionIndex.clear();
+  memeKeywordIndex.clear();
+  for (const item of items || []) {
+    if (!item || typeof item !== 'object') continue;
+    const rawPath = typeof item.path === 'string' ? item.path : '';
+    const rawUrl =
+      typeof item.url === 'string' && item.url.trim()
+        ? item.url.trim()
+        : rawPath
+          ? `/dsh-memes/${rawPath
+              .split('/')
+              .map((seg) => encodeURIComponent(seg))
+              .join('/')}`
+          : '';
+    if (!rawUrl) continue;
+    const caption = String(item.caption || '');
+    const keywords = String(item.keywords || '');
+    const tag = String(item.tag || '');
+    const fileName = rawPath ? rawPath.split('/').pop() || '' : '';
+    memeCatalogItems.push({ url: rawUrl, caption, keywords, file_name: fileName, tag });
+    addMemeIndexKey(memeCaptionIndex, caption, rawUrl);
+    addMemeIndexKey(memeCaptionIndex, fileName, rawUrl);
+    addMemeIndexKey(memeKeywordIndex, keywords, rawUrl);
+    for (const word of keywords.split(/\s+/)) addMemeIndexKey(memeKeywordIndex, word, rawUrl);
+    addMemeIndexKey(memeKeywordIndex, tag, rawUrl);
+  }
+}
+
+function findMemeCatalogUrl(desc: string): string | null {
+  const raw = String(desc || '').trim();
+  if (!raw) return null;
+  const candidates = [
+    raw,
+    raw.toLowerCase(),
+    foldMemeCaption(raw),
+    foldMemeCaption(raw).toLowerCase(),
+    looseMemeCaption(raw),
+    looseMemeCaption(raw).toLowerCase(),
+  ];
+  for (const key of candidates) {
+    if (!key) continue;
+    const hit = memeCaptionIndex.get(key) || memeKeywordIndex.get(key);
+    if (hit) return hit;
+  }
+  const target = looseMemeCaption(raw).toLowerCase();
+  if (!target) return null;
+  for (const item of memeCatalogItems) {
+    const hay = [item.caption, item.keywords, item.file_name, item.tag]
+      .map((value) => looseMemeCaption(value).toLowerCase())
+      .filter(Boolean);
+    if (hay.some((value) => value === target || value.includes(target) || target.includes(value))) {
+      return item.url;
+    }
+  }
+  for (const item of memeCatalogItems) {
+    const tokens = item.keywords
+      .split(/\s+/)
+      .map((token) => foldMemeCaption(token).toLowerCase())
+      .filter((token) => token.length >= 2);
+    if (tokens.some((token) => target.includes(token) || token.includes(target))) {
+      return item.url;
+    }
+  }
+  return null;
+}
+
+function escapeHtmlText(value: string): string {
+  return String(value)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;');
+}
+
+function escapeHtmlAttr(value: string): string {
+  return escapeHtmlText(value).replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+}
+
+function resolveMemeUrl(url: string, serverUrl: string): string {
+  const clean = url.trim();
+  if (/^https?:\/\//i.test(clean) || clean.startsWith('data:')) return clean;
+  if (clean.startsWith('//')) return `https:${clean}`;
+  const base = (serverUrl || '').replace(/\/+$/, '');
+  if (clean.startsWith('/')) return base ? `${base}${clean}` : clean;
+  return base ? `${base}/${clean}` : clean;
+}
+
+/**
+ * Rewrite DSH `[表情: 描述]` / `[表情: 描述](https://...)` tags into compact meme markup.
+ * Known catalog entries render `<img class="dsh-meme" ...>`; unknown entries degrade to a
+ * styled pill instead of exposing raw `[表情: ...]` text.
+ */
+export function rewriteDshMemesInMarkdown(markdown: string, serverUrl = ''): string {
+  if (!markdown || !markdown.includes('[表情')) return markdown || '';
+  const placeholders: string[] = [];
+  const stash = (text: string): string => {
+    const idx = placeholders.length;
+    placeholders.push(text);
+    return `\u0000DSH_MEME_CODE_${idx}\u0000`;
+  };
+  // Protect fenced code blocks and inline code spans so meme syntax inside code is untouched.
+  let working = markdown.replace(/```[\s\S]*?```|~~~[\s\S]*?~~~/g, (m) => stash(m));
+  working = working.replace(/(`+)[^\n]*?\1/g, (m) => stash(m));
+
+  working = working.replace(
+    DSH_MEME_PATTERN,
+    (_match, rawDesc: string, explicitUrl?: string) => {
+      const desc = String(rawDesc || '').trim() || '表情';
+      const resolvedUrl = explicitUrl?.trim() || findMemeCatalogUrl(desc);
+      if (resolvedUrl) {
+        const src = resolveMemeUrl(resolvedUrl, serverUrl);
+        const safeDesc = escapeHtmlAttr(desc);
+        return `<img class="dsh-meme" src="${escapeHtmlAttr(src)}" alt="${safeDesc}" title="${safeDesc}" loading="lazy" decoding="async" data-dsh-meme="${safeDesc}" />`;
+      }
+      const safeDesc = escapeHtmlAttr(desc);
+      return `<span class="dsh-meme-fallback" title="${safeDesc}" data-dsh-meme-fallback="${safeDesc}">🐾 ${escapeHtmlText(desc)}</span>`;
+    },
+  );
+  return working.replace(/\u0000DSH_MEME_CODE_(\d+)\u0000/g, (_m, idxStr: string) => placeholders[Number(idxStr)] ?? '');
 }
 
 export interface ParsedMarkdownSegment {
@@ -346,7 +518,8 @@ export function parseMarkdownWithCodeBlocks(
   let codeLang = 'code';
 
   const flushText = () => {
-    const chunk = textBuf.join('\n').trim();
+    const rawChunk = textBuf.join('\n').trim();
+    const chunk = rewriteDshMemesInMarkdown(rawChunk, serverUrl);
     if (chunk) {
       segments.push(...splitProseIntoRichSegments(chunk));
     }
@@ -422,7 +595,7 @@ export function parseMarkdownWithCodeBlocks(
 }
 
 export const SAFE_MARKDOWN_URI_REGEXP =
-  /^(?:(?:https?|mailto|tel|file|conversation|sidecar|customization|agymobile):|data:image\/|\/api\/(?:media|sessions|workspace|preview-proxy|sidecar-proxy)|#|\.\.?\/)/i;
+  /^(?:(?:https?|mailto|tel|file|conversation|sidecar|customization|agymobile|dshmobile):|data:image\/|\/api\/(?:media|sessions|workspace|preview-proxy|sidecar-proxy)|\/dsh-memes\/|#|\.\.?\/)/i;
 
 function sanitizeHtmlUniversal(rawHtml: string): string {
   const dp = DOMPurify as unknown as {
@@ -430,7 +603,7 @@ function sanitizeHtmlUniversal(rawHtml: string): string {
   };
   if (dp && typeof dp.sanitize === 'function') {
     return dp.sanitize(rawHtml, {
-      ADD_ATTR: ['target', 'rel', 'loading', 'data-alert', 'id'],
+      ADD_ATTR: ['target', 'rel', 'loading', 'decoding', 'data-alert', 'id', 'class', 'data-dsh-meme', 'data-dsh-meme-fallback'],
       ALLOWED_URI_REGEXP: SAFE_MARKDOWN_URI_REGEXP,
     });
   }
@@ -543,6 +716,9 @@ export function renderSafeMarkdown(md: string): string {
     },
   );
 
+  // 3c. Render `[表情: ...]` meme tags (inline code/fences guarded inside the rewriter)
+  working = rewriteDshMemesInMarkdown(working);
+
   // Restore inline code spans right before marked parses Markdown
   working = working.replace(/@@AGY_CODE_(\d+)@@/g, (_m, idxStr: string) => inlineCodes[Number(idxStr)] ?? '');
 
@@ -649,10 +825,12 @@ export function workspaceBaseName(workspace: string): string {
   return idx >= 0 ? cleaned.slice(idx + 1) || cleaned : cleaned;
 }
 
-/** Smartly abbreviate verbose model IDs for compact mobile header pills (e.g. gemini-4-neon-high -> Neon-H) */
+/** Smartly abbreviate verbose model IDs for compact mobile header pills (e.g. deepseek/deepseek-reasoner -> DeepSeek R) */
 export function formatCompactModelLabel(model?: string): string {
   if (!model || model === 'default') return 'Model';
-  const raw = model.split('/').pop()?.trim() || model;
+  const slashIdx = model.indexOf('/');
+  const provider = slashIdx > 0 ? model.slice(0, slashIdx).trim().toLowerCase() : '';
+  const raw = (slashIdx > 0 ? model.slice(slashIdx + 1) : model).trim() || model;
   const lower = raw.toLowerCase();
 
   let effortSuffix = '';
@@ -669,6 +847,33 @@ export function formatCompactModelLabel(model?: string): string {
   if (lower.includes('sonnet')) return `Sonnet${effortSuffix}`;
   if (lower.includes('haiku')) return `Haiku${effortSuffix}`;
 
+  // DSH provider/model IDs (deepseek/deepseek-reasoner, openai/gpt-5, google/gemini-2.5-pro, ...)
+  if (lower.includes('deepseek') || provider === 'deepseek') {
+    if (lower.includes('reasoner')) return `DeepSeek R${effortSuffix}`;
+    if (lower.includes('coder')) return `DeepSeek Coder${effortSuffix}`;
+    if (lower.includes('chat')) return `DeepSeek Chat${effortSuffix}`;
+    const dsVersion = lower.match(/(?:^|[-_])v?(\d+(?:\.\d+)?)/);
+    if (dsVersion) return `DeepSeek V${dsVersion[1]}${effortSuffix}`;
+    return `DeepSeek${effortSuffix}`;
+  }
+  if (lower.includes('grok')) {
+    const grokMatch = lower.match(/grok[-_\s]?([0-9]+(?:\.[0-9]+)?)?/);
+    return `Grok${grokMatch?.[1] || ''}${effortSuffix}`;
+  }
+  if (lower.includes('kimi')) {
+    const kimiMatch = lower.match(/kimi[-_\s]?([a-z0-9.]*)/);
+    const variant = (kimiMatch?.[1] || '').toUpperCase();
+    return `Kimi${variant ? `-${variant}` : ''}${effortSuffix}`;
+  }
+  if (lower.includes('qwen')) {
+    const qwenMatch = lower.match(/qwen[-_\s]?([0-9]+(?:\.[0-9]+)?)/);
+    return `Qwen${qwenMatch?.[1] || ''}${effortSuffix}`;
+  }
+  if (lower.includes('glm')) {
+    const glmMatch = lower.match(/glm[-_\s]?([0-9]+(?:\.[0-9]+)?)/);
+    return `GLM${glmMatch?.[1] || ''}${effortSuffix}`;
+  }
+
   const flashMatch = lower.match(/(\d+(?:\.\d+)?)[-_.\s]*flash/);
   if (flashMatch) return `${flashMatch[1]}F${effortSuffix}`;
   if (lower.includes('flash')) return `Flash${effortSuffix}`;
@@ -676,15 +881,16 @@ export function formatCompactModelLabel(model?: string): string {
   const proMatch = lower.match(/(\d+(?:\.\d+)?)[-_.\s]*pro/);
   if (proMatch) return `${proMatch[1]}Pro${effortSuffix}`;
 
-  const gptMatch = lower.match(/gpt[-_\s]?(\d+(?:\.\d+)?|oss)/);
-  if (gptMatch) return `GPT${gptMatch[1].toUpperCase()}${effortSuffix}`;
+  const gptMatch = lower.match(/gpt[-_\s]?(\d+(?:\.\d+)?|oss)(o)?/);
+  if (gptMatch) return `GPT${gptMatch[1].toUpperCase()}${gptMatch[2] ? 'o' : ''}${effortSuffix}`;
 
   const stripped = raw
-    .replace(/^(?:gemini|claude|google|anthropic)[-_.\s]+/i, '')
+    .replace(/^(?:gemini|claude|google|anthropic|deepseek|openai|grok|xai|moonshot|qwen|zhipu|glm)[-_.\s]+/i, '')
     .replace(/[-_\s]*(?:max|xhigh|extra[-_\s]?high|high|medium|low|minimal)$/i, '')
     .trim();
   const base = stripped || raw;
-  return `${base.slice(0, 10)}${effortSuffix}`;
+  const providerPrefix = provider && base.toLowerCase() === provider ? '' : '';
+  return `${providerPrefix}${base.slice(0, 10)}${effortSuffix}`;
 }
 
 export function deriveModelBaseFamily(modelId: string): { baseId: string; effort?: string } {

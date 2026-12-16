@@ -140,9 +140,14 @@ if (
   'serviceWorker' in navigator &&
   (window.isSecureContext || window.location.hostname === 'localhost')
 ) {
-  window.addEventListener('load', () => {
+  const registerServiceWorker = () => {
     navigator.serviceWorker.register('./sw.js').catch(() => undefined);
-  });
+  };
+  if (document.readyState === 'complete') {
+    registerServiceWorker();
+  } else {
+    window.addEventListener('load', registerServiceWorker, { once: true });
+  }
 }
 
 ReactDOM.createRoot(document.getElementById('root')!).render(

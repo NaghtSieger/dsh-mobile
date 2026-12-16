@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { formatCompactNumber } from '../utils';
 import type { SessionUsageStats } from '../types';
 import { IconClose, IconSpark } from './Icons';
@@ -29,15 +29,53 @@ export const ContextUsagePopover: React.FC<ContextUsagePopoverProps> = ({
     onExternalOpenChange?.(next);
   };
 
+  useEffect(() => {
+    if (!open) return;
+    const onKeyDown = (ev: KeyboardEvent) => {
+      if (ev.key === 'Escape') {
+        ev.preventDefault();
+        setInternalOpen(false);
+        onExternalOpenChange?.(false);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [open, onExternalOpenChange]);
+
   if (!enabled && !open) return null;
   if (!usage && !open) return null;
 
+  // Support both legacy AGY field names and DSH-native token field names.
+  const cacheReadTokens = usage?.cacheReadTokens ?? usage?.cachedReadTokens;
+  const cacheWriteTokens = usage?.cacheWriteTokens ?? usage?.cachedWriteTokens;
+  const reasoningTokens = usage?.reasoningTokens ?? usage?.thoughtTokens;
+  const hasAnyUsage = Boolean(
+    usage &&
+      [
+        usage.used,
+        usage.size,
+        usage.totalTokens,
+        usage.inputTokens,
+        usage.outputTokens,
+        cacheReadTokens,
+        cacheWriteTokens,
+        reasoningTokens,
+        usage.cwmEstTokens,
+      ].some((v) => typeof v === 'number' && v > 0),
+  );
+  const contextUsed =
+    typeof usage?.used === 'number'
+      ? usage.used
+      : typeof usage?.totalTokens === 'number'
+        ? usage.totalTokens
+        : undefined;
+  const contextSize = typeof usage?.size === 'number' && usage.size > 0 ? usage.size : undefined;
   const pct =
-    usage?.used && usage?.size
-      ? Math.min(100, Math.round((usage.used / usage.size) * 100))
+    contextUsed !== undefined && contextSize !== undefined
+      ? Math.min(100, Math.round((contextUsed / contextSize) * 100))
       : null;
 
-  if (!open && pct === null && !usage?.totalTokens && !usage?.inputTokens && !usage?.cachedWriteTokens) {
+  if (!open && pct === null && !hasAnyUsage) {
     return null;
   }
 
@@ -67,7 +105,7 @@ export const ContextUsagePopover: React.FC<ContextUsagePopoverProps> = ({
           onClick={() => setOpen(!open)}
           aria-label="上下文用量详情"
           title="上下文窗口与 Token 用量 (/context)"
-          className="g-ghost h-6 px-1.5 rounded-full flex items-center gap-1 text-[10.5px] font-mono tabular-nums g-ink-2 shrink-0"
+          className="g-ghost min-h-[34px] px-2 rounded-full flex items-center gap-1 text-[10.5px] font-mono tabular-nums g-ink-2 shrink-0"
         >
           <span
             className="w-2.5 h-2.5 rounded-full border-2 shrink-0"
@@ -77,7 +115,11 @@ export const ContextUsagePopover: React.FC<ContextUsagePopoverProps> = ({
               opacity: 0.9,
             }}
           />
-          <span>{pct !== null ? `${pct}%` : formatCompactNumber(usage.totalTokens || usage.inputTokens)}</span>
+          <span>
+            {pct !== null
+              ? `${pct}%`
+              : formatCompactNumber(contextUsed ?? usage.totalTokens ?? usage.inputTokens ?? 0)}
+          </span>
         </button>
       )}
 
@@ -88,7 +130,10 @@ export const ContextUsagePopover: React.FC<ContextUsagePopoverProps> = ({
           onClick={() => setOpen(false)}
         >
           <div
-            className="g-sheet border g-rule-2 rounded-[14px] p-4 w-full max-w-xs space-y-3 anim-sheet"
+            role="dialog"
+            aria-modal="true"
+            aria-label="上下文窗口用量"
+            className="g-sheet border g-rule-2 rounded-[14px] p-4 w-full max-w-xs max-h-[85dvh] overflow-y-auto space-y-3 anim-sheet"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-center justify-between gap-2">
@@ -100,7 +145,7 @@ export const ContextUsagePopover: React.FC<ContextUsagePopoverProps> = ({
                 type="button"
                 aria-label="关闭上下文用量面板"
                 onClick={() => setOpen(false)}
-                className="g-ghost w-7 h-7 flex items-center justify-center g-ink-3"
+                className="g-ghost min-w-[34px] min-h-[34px] flex items-center justify-center g-ink-3"
               >
                 <IconClose className="w-3.5 h-3.5" />
               </button>
@@ -111,7 +156,7 @@ export const ContextUsagePopover: React.FC<ContextUsagePopoverProps> = ({
                 <div className="flex justify-between text-[11.5px] font-mono">
                   <span className="g-ink-2">已使用上下文</span>
                   <span className="g-cyan">
-                    {formatCompactNumber(usage.used)} / {formatCompactNumber(usage.size)} ({pct}%)
+                    {formatCompactNumber(contextUsed ?? 0)} / {formatCompactNumber(contextSize ?? 0)} ({pct}%)
                   </span>
                 </div>
                 <div className="relative h-2 rounded-full bg-[var(--g-glass-card-2)] overflow-hidden">
@@ -137,7 +182,10 @@ export const ContextUsagePopover: React.FC<ContextUsagePopoverProps> = ({
               </div>
             ) : (
               <div className="text-[11.5px] font-mono g-ink-3">
-                自动压缩阈值: {thresholdPct}% {usage ? '' : '· 尚无本轮 Token 统计'}
+                自动压缩阈值: {thresholdPct}%
+                {hasAnyUsage && contextUsed !== undefined
+                  ? ` · 本轮已用 ${formatCompactNumber(contextUsed)} tokens`
+                  : ' · 尚无本轮 Token 统计'}
               </div>
             )}
 
@@ -155,22 +203,22 @@ export const ContextUsagePopover: React.FC<ContextUsagePopoverProps> = ({
                     <span className="g-ink-1">{usage.outputTokens.toLocaleString()}</span>
                   </div>
                 )}
-                {typeof usage.cachedReadTokens === 'number' && (
+                {typeof cacheReadTokens === 'number' && (
                   <div className="px-2.5 py-1.5 flex justify-between">
                     <span className="g-ink-3">Cached Read</span>
-                    <span className="g-cyan">{usage.cachedReadTokens.toLocaleString()}</span>
+                    <span className="g-cyan">{cacheReadTokens.toLocaleString()}</span>
                   </div>
                 )}
-                {typeof usage.cachedWriteTokens === 'number' && (
+                {typeof cacheWriteTokens === 'number' && (
                   <div className="px-2.5 py-1.5 flex justify-between">
                     <span className="g-ink-3">Cached Write</span>
-                    <span style={{ color: 'var(--g-ochre)' }}>{usage.cachedWriteTokens.toLocaleString()}</span>
+                    <span style={{ color: 'var(--g-ochre)' }}>{cacheWriteTokens.toLocaleString()}</span>
                   </div>
                 )}
-                {typeof usage.thoughtTokens === 'number' && (
+                {typeof reasoningTokens === 'number' && (
                   <div className="px-2.5 py-1.5 flex justify-between">
-                    <span className="g-ink-3">Thought Tokens</span>
-                    <span className="g-ink-1">{usage.thoughtTokens.toLocaleString()}</span>
+                    <span className="g-ink-3">Reasoning Tokens</span>
+                    <span className="g-ink-1">{reasoningTokens.toLocaleString()}</span>
                   </div>
                 )}
                 {typeof usage.cwmEstTokens === 'number' && (
@@ -210,9 +258,9 @@ export const ContextUsagePopover: React.FC<ContextUsagePopoverProps> = ({
                     setOpen(false);
                     onOpenSettingsQuota();
                   }}
-                  className="g-card w-full h-8 text-[11.5px] font-mono g-cyan"
+                  className="g-card w-full h-9 text-[11.5px] font-mono g-cyan"
                 >
-                  查看订阅配额详情 →
+                  查看账号与模型配置 →
                 </button>
               )}
             </div>

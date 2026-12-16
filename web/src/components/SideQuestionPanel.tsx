@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { useAppStore } from '../store';
 import type { SideQuestionThread, ToolCallItem } from '../types';
 import { copyToClipboard, formatCompactModelLabel, formatThoughtLevelLabel } from '../utils';
@@ -110,9 +110,31 @@ export const SideQuestionPanel: React.FC<SideQuestionPanelProps> = ({
   const [openThoughts, setOpenThoughts] = useState<Record<string, boolean>>({});
   const [copiedThreadId, setCopiedThreadId] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  const [cancelingIds, setCancelingIds] = useState<Record<string, boolean>>({});
+  const cancelInFlightRef = useRef<Set<string>>(new Set());
 
   const inheritedModel = activeSession?.model || draftModel;
   const inheritedEffort = activeSession?.thoughtLevel || draftThoughtLevel;
+
+  const handleCancelThread = useCallback(
+    async (threadId: string) => {
+      if (cancelInFlightRef.current.has(threadId)) return;
+      cancelInFlightRef.current.add(threadId);
+      setCancelingIds((prev) => ({ ...prev, [threadId]: true }));
+      try {
+        await cancelSideQuestion(sessionId, threadId);
+      } finally {
+        cancelInFlightRef.current.delete(threadId);
+        setCancelingIds((prev) => {
+          if (!(threadId in prev)) return prev;
+          const next = { ...prev };
+          delete next[threadId];
+          return next;
+        });
+      }
+    },
+    [cancelSideQuestion, sessionId],
+  );
 
   useEffect(() => {
     if (!open) return;
@@ -122,7 +144,7 @@ export const SideQuestionPanel: React.FC<SideQuestionPanelProps> = ({
         if (runningThread) {
           e.preventDefault();
           e.stopPropagation();
-          void cancelSideQuestion(sessionId, runningThread.id);
+          void handleCancelThread(runningThread.id);
         } else {
           onClose();
         }
@@ -130,7 +152,7 @@ export const SideQuestionPanel: React.FC<SideQuestionPanelProps> = ({
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [open, threads, sessionId, cancelSideQuestion, onClose]);
+  }, [open, threads, handleCancelThread, onClose]);
 
   if (!open) return null;
 
@@ -169,7 +191,7 @@ export const SideQuestionPanel: React.FC<SideQuestionPanelProps> = ({
     if (!textToCopy) return;
     if (await copyToClipboard(textToCopy)) {
       setCopiedThreadId(th.id);
-      showToast('已复制 /btw 回答');
+      showToast('已复制旁白回答');
       window.setTimeout(() => setCopiedThreadId(null), 1400);
     }
   };
@@ -186,7 +208,7 @@ export const SideQuestionPanel: React.FC<SideQuestionPanelProps> = ({
     >
       <div className="prts-halftone px-4 py-2.5 border-b g-rule flex items-center justify-between gap-2 shrink-0">
           <div className="flex items-center gap-2 min-w-0 relative z-10">
-            <span className="prts-inv">/BTW</span>
+            <span className="prts-inv">旁白</span>
             <span className="text-[13.5px] font-semibold g-ink-1 truncate">旁白追问 (继承主会话上下文)</span>
             {inheritedModel && (
               <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-[var(--g-glass-card-2)] g-cyan shrink-0">
@@ -216,11 +238,12 @@ export const SideQuestionPanel: React.FC<SideQuestionPanelProps> = ({
           {threads.length === 0 ? (
             <div className="py-6 text-center text-[12px] g-ink-3 space-y-1">
               <IconMessage className="w-5 h-5 mx-auto g-cyan opacity-75" />
-              <div>继承当前对话完整历史与模型，支持只读工具检索，不污染主对话上下文。</div>
+              <div>基于当前主对话上下文创建临时旁白线程并旁路回答，不写入主对话记录，也不会打断正在运行的主对话。</div>
             </div>
           ) : (
             threads.map((th) => {
               const isRunning = th.status === 'running';
+              const isCanceling = Boolean(cancelingIds[th.id]);
               const thoughtOpen = Boolean(openThoughts[th.id]);
               return (
                 <div key={th.id} className="g-card r-sm p-3 space-y-2">
@@ -239,20 +262,25 @@ export const SideQuestionPanel: React.FC<SideQuestionPanelProps> = ({
                       {isRunning && (
                         <button
                           type="button"
-                          onClick={() => void cancelSideQuestion(sessionId, th.id)}
+                          disabled={isCanceling}
+                          onClick={() => void handleCancelThread(th.id)}
                           aria-label="中止旁白追问"
-                          className="px-2 h-6 r-xs text-[10px] font-mono text-white flex items-center gap-1"
+                          className="px-2 h-6 r-xs text-[10px] font-mono text-white flex items-center gap-1 disabled:opacity-50"
                           style={{ background: 'var(--g-red)' }}
                         >
-                          <IconStop className="w-2.5 h-2.5" />
-                          <span>Stop</span>
+                          {isCanceling ? (
+                            <span className="g-live-dot" />
+                          ) : (
+                            <IconStop className="w-2.5 h-2.5" />
+                          )}
+                          <span>{isCanceling ? '中止中...' : '中止'}</span>
                         </button>
                       )}
                       {th.answer && (
                         <button
                           type="button"
                           onClick={() => void handleCopyAnswer(th)}
-                          title="复制回答 (/copy btw)"
+                          title="复制回答"
                           aria-label="复制旁白回答"
                           className="g-ghost h-6 px-1.5 flex items-center gap-1 text-[10.5px] font-mono g-ink-2"
                         >
@@ -384,7 +412,7 @@ export const SideQuestionPanel: React.FC<SideQuestionPanelProps> = ({
             type="text"
             value={question}
             onChange={(e) => setQuestion(e.target.value)}
-            placeholder="输入 /btw 旁白问题 (按 Esc 中止运行中追问)..."
+            placeholder="输入旁白追问 (按 Esc 中止运行中追问)..."
             className="flex-1 h-9 px-3 rounded-lg bg-[var(--g-glass-card)] border g-rule-2 text-[13px] g-ink-1 outline-none focus:border-[var(--g-cyan-ring)]"
           />
           <button

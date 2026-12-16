@@ -850,7 +850,7 @@ export class MobileStore {
       return {
         publicKey: loaded.publicKey,
         privateKey: loaded.privateKey,
-        subject: loaded.subject || 'mailto:dsh-mobile@localhost',
+        subject: loaded.subject || 'mailto:endlink@localhost',
       };
     }
     return null;

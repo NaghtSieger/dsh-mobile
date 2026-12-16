@@ -19,19 +19,107 @@ import {
   parsePairingPayload,
   renderSafeMarkdown,
   reorderCustomSessionIds,
+  rewriteDshMemesInMarkdown,
   rewriteLocalMediaInMarkdown,
+  setMemeCatalog,
   shouldFoldPastedText,
+  slugifyHeadingId,
   spliceDictationAtSelection,
   stripMarkdownToPlainText,
   synthesizeApprovalDiff,
 } from '../src/utils.ts';
+import { extractMarkdownHeadings } from '../src/parityHelpers.ts';
 
-test('parsePairingPayload supports https #pair, agymobile:// deep links, JSON, and ?token', () => {
+async function renderStoreDeepLinkState(href: string): Promise<{
+  activeSessionId: string | null;
+  focusedApprovalId: string | null;
+  focusedQuestionId: string | null;
+  conn: { serverUrl?: string; token?: string };
+  storedConn: { serverUrl?: string; token?: string } | null;
+}> {
+  const g = globalThis as Record<string, unknown>;
+  const prevWindowDescriptor = Object.getOwnPropertyDescriptor(g, 'window');
+  const prevLocalStorageDescriptor = Object.getOwnPropertyDescriptor(g, 'localStorage');
+  const storage = new Map<string, string>();
+  Object.defineProperty(g, 'localStorage', {
+    configurable: true,
+    writable: true,
+    value: {
+      getItem: (key: string) => (storage.has(key) ? storage.get(key)! : null),
+      setItem: (key: string, value: string) => storage.set(key, String(value)),
+      removeItem: (key: string) => storage.delete(key),
+    },
+  });
+  g.window = {
+    setTimeout: globalThis.setTimeout.bind(globalThis),
+    clearTimeout: globalThis.clearTimeout.bind(globalThis),
+    location: { href, origin: 'https://host.example' },
+    history: { replaceState() {} },
+    matchMedia: () => ({ matches: false, addEventListener() {}, removeEventListener() {} }),
+    addEventListener() {},
+    removeEventListener() {},
+  };
+  try {
+    const React = await import('react');
+    const { renderToStaticMarkup } = await import('react-dom/server');
+    const { AppStoreProvider, useAppStore } = await import('../src/store.tsx');
+    function Probe() {
+      const store = useAppStore();
+      return React.createElement(
+        'pre',
+        null,
+        JSON.stringify({
+          activeSessionId: store.activeSessionId,
+          focusedApprovalId: store.focusedApprovalId,
+          focusedQuestionId: store.focusedQuestionId,
+          conn: store.conn,
+        }),
+      );
+    }
+    const html = renderToStaticMarkup(React.createElement(AppStoreProvider, null, React.createElement(Probe)));
+    const serialized = html
+      .replace(/^<pre>/, '')
+      .replace(/<\/pre>$/, '')
+      .replace(/&quot;/g, '"')
+      .replace(/&#x27;|&#39;/g, "'")
+      .replace(/&lt;/g, '<')
+      .replace(/&gt;/g, '>')
+      .replace(/&amp;/g, '&');
+    const parsed = JSON.parse(serialized) as {
+      activeSessionId: string | null;
+      focusedApprovalId: string | null;
+      focusedQuestionId: string | null;
+      conn: { serverUrl?: string; token?: string };
+    };
+    const rawConn = storage.get('dsh_mobile_conn_v1');
+    return {
+      ...parsed,
+      storedConn: rawConn ? (JSON.parse(rawConn) as { serverUrl?: string; token?: string }) : null,
+    };
+  } finally {
+    if (prevWindowDescriptor) Object.defineProperty(g, 'window', prevWindowDescriptor);
+    else delete g.window;
+    if (prevLocalStorageDescriptor) Object.defineProperty(g, 'localStorage', prevLocalStorageDescriptor);
+    else delete g.localStorage;
+  }
+}
+
+test('parsePairingPayload supports https #pair, dshmobile:// and legacy agymobile:// deep links, JSON, and ?token', () => {
   const b64 = encodeBase64Url(JSON.stringify({ url: 'https://demo.ts.net', token: 'tok-123' }));
 
   assert.deepEqual(parsePairingPayload(`https://demo.ts.net/#pair=${b64}`), {
     url: 'https://demo.ts.net',
     token: 'tok-123',
+  });
+
+  assert.deepEqual(parsePairingPayload(`dshmobile://pair?pair=${b64}`), {
+    url: 'https://demo.ts.net',
+    token: 'tok-123',
+  });
+
+  assert.deepEqual(parsePairingPayload('dshmobile://pair?url=https%3A%2F%2Fdemo.ts.net&token=abc'), {
+    url: 'https://demo.ts.net',
+    token: 'abc',
   });
 
   assert.deepEqual(parsePairingPayload(`agymobile://pair?pair=${b64}`), {
@@ -50,6 +138,32 @@ test('parsePairingPayload supports https #pair, agymobile:// deep links, JSON, a
   });
 
   assert.equal(normalizeServerUrl('http://192.168.1.5:47900/'), 'http://192.168.1.5:47900');
+});
+
+test('dshmobile:// pairing and session deep links work alongside legacy agymobile://', async () => {
+  const dshPair = await renderStoreDeepLinkState('dshmobile://pair?url=https%3A%2F%2Fsrv.example&token=tok-dsh');
+  assert.deepEqual(dshPair.conn, { serverUrl: 'https://srv.example', token: 'tok-dsh' });
+  assert.deepEqual(dshPair.storedConn, { serverUrl: 'https://srv.example', token: 'tok-dsh' });
+
+  const legacyPair = await renderStoreDeepLinkState(
+    'agymobile://pair?url=https%3A%2F%2Fsrv-legacy.example&token=tok-legacy',
+  );
+  assert.deepEqual(legacyPair.conn, { serverUrl: 'https://srv-legacy.example', token: 'tok-legacy' });
+  assert.deepEqual(legacyPair.storedConn, { serverUrl: 'https://srv-legacy.example', token: 'tok-legacy' });
+
+  const dshSession = await renderStoreDeepLinkState(
+    'dshmobile://session/conv-dsh-1?approval=approval-1&question=question-1',
+  );
+  assert.equal(dshSession.activeSessionId, 'conv-dsh-1');
+  assert.equal(dshSession.focusedApprovalId, 'approval-1');
+  assert.equal(dshSession.focusedQuestionId, 'question-1');
+
+  const legacySession = await renderStoreDeepLinkState(
+    'agymobile://session/conv-legacy-1?approval=approval-2&question=question-2',
+  );
+  assert.equal(legacySession.activeSessionId, 'conv-legacy-1');
+  assert.equal(legacySession.focusedApprovalId, 'approval-2');
+  assert.equal(legacySession.focusedQuestionId, 'question-2');
 });
 
 test('rewriteLocalMediaInMarkdown rewrites both HTML img and Markdown image file:// URLs', () => {
@@ -106,10 +220,10 @@ test('extractMentionQuery and applyMentionSelection handle @files and @conversat
   const q2 = extractMentionQuery('@dev', 4);
   const appliedConv = applyMentionSelection('@dev', q2!, {
     kind: 'conversation',
-    label: 'Develop Agy Mobile',
-    value: 'Develop Agy Mobile',
+    label: 'ENDLINK Mobile',
+    value: 'ENDLINK Mobile',
   });
-  assert.equal(appliedConv.text, '@[conversation:"Develop Agy Mobile"] ');
+  assert.equal(appliedConv.text, '@[conversation:"ENDLINK Mobile"] ');
 });
 
 test('formatThoughtLevelLabel formats reasoning effort tiers cleanly', () => {
@@ -150,7 +264,7 @@ test('renderSafeMarkdown renders KaTeX math while protecting $VAR, http://$host:
   assert.ok(html.includes('eq:area'));
 });
 
-test('renderSafeMarkdown supports GFM alerts, scrollable tables, heading slug IDs, and custom AGY URI schemes', () => {
+test('renderSafeMarkdown supports GFM alerts, scrollable tables, heading slug IDs, and custom DSH URI schemes', () => {
   const md = [
     '## Overview Architecture',
     '',
@@ -161,7 +275,7 @@ test('renderSafeMarkdown supports GFM alerts, scrollable tables, heading slug ID
     '| --- | --- |',
     '| [code](file:///repo/src/app.ts#L10-L20) | [chat](conversation://conv-123) |',
     '',
-    '[panel](sidecar://git-ui/status) and [skill](customization://skills/tdd) and [jump](#overview-architecture) and [bad](javascript:alert(1))',
+    '[panel](sidecar://git-ui/status) and [skill](customization://skills/tdd) and [jump](#overview-architecture) and [app](dshmobile://session/conv-123?approval=approval-1&question=question-1) and [bad](javascript:alert(1))',
   ].join('\n');
 
   const html = renderSafeMarkdown(md);
@@ -174,7 +288,87 @@ test('renderSafeMarkdown supports GFM alerts, scrollable tables, heading slug ID
   assert.ok(html.includes('href="sidecar://git-ui/status"'));
   assert.ok(html.includes('href="customization://skills/tdd"'));
   assert.ok(html.includes('href="#overview-architecture"'));
+  assert.ok(html.includes('href="dshmobile://session/conv-123'));
   assert.ok(!html.includes('javascript:alert'));
+});
+
+test('rewriteDshMemesInMarkdown and renderSafeMarkdown render matched and fallback memes without touching code blocks', () => {
+  setMemeCatalog([
+    {
+      path: 'memes/hajimi-happy.png',
+      caption: '哈吉米开心',
+      keywords: '哈吉米 开心',
+      tag: 'happy',
+    },
+  ]);
+
+  try {
+    const md = [
+      'Prose [表情: 哈吉米开心] and unknown [表情: 不存在的表情].',
+      '',
+      '```md',
+      '[表情: 哈吉米开心]',
+      '```',
+      '',
+      'Inline `[表情: 哈吉米开心]` stays literal.',
+    ].join('\n');
+
+    const rewritten = rewriteDshMemesInMarkdown(md, 'https://srv.ts.net');
+    assert.ok(
+      rewritten.includes(
+        '<img class="dsh-meme" src="https://srv.ts.net/dsh-memes/memes/hajimi-happy.png" alt="哈吉米开心"',
+      ),
+      'matched meme must render as dsh-meme img with server-relative URL resolved',
+    );
+    assert.ok(
+      rewritten.includes(
+        '<span class="dsh-meme-fallback" title="不存在的表情" data-dsh-meme-fallback="不存在的表情">🐾 不存在的表情</span>',
+      ),
+      'unmatched meme must degrade to a dsh-meme-fallback pill',
+    );
+    assert.ok(
+      rewritten.includes('```md\n[表情: 哈吉米开心]\n```'),
+      'fenced code blocks must never be rewritten',
+    );
+    assert.ok(
+      rewritten.includes('Inline `[表情: 哈吉米开心]` stays literal.'),
+      'inline code spans must never be rewritten',
+    );
+    assert.equal(
+      rewritten.split('[表情:').length - 1,
+      2,
+      'only the two code-block occurrences should keep raw [表情: syntax',
+    );
+
+    const html = renderSafeMarkdown(md);
+    assert.equal(
+      (html.match(/<img class="dsh-meme"/g) || []).length,
+      1,
+      'only the prose meme should become a dsh-meme img',
+    );
+    assert.ok(html.includes('<pre><code class="language-md">[表情: 哈吉米开心]'));
+    assert.ok(html.includes('<code class="code-nowrap">[表情: 哈吉米开心]</code>'));
+    assert.ok(html.includes('class="dsh-meme-fallback"'));
+    assert.ok(html.includes('🐾 不存在的表情'));
+  } finally {
+    setMemeCatalog([]);
+  }
+});
+
+test('slugifyHeadingId and extractMarkdownHeadings produce identical anchor IDs for punctuation, underscores, and duplicates', () => {
+  const md = ['## A & B', '## foo_bar', '## Intro', '## Intro'].join('\n');
+  const headings = extractMarkdownHeadings(md);
+  const html = renderSafeMarkdown(md);
+  const renderedIds = [...html.matchAll(/<h[1-6][^>]*\bid="([^"]+)"/g)].map((m) => m[1]);
+
+  assert.equal(slugifyHeadingId('A & B'), 'a-b');
+  assert.equal(slugifyHeadingId('foo_bar'), 'foo_bar');
+  assert.equal(slugifyHeadingId('Intro'), 'intro');
+
+  const expectedIds = ['a-b', 'foo_bar', 'intro', 'intro-1'];
+  assert.deepEqual(headings.map((h) => h.slug), expectedIds);
+  assert.deepEqual(renderedIds, expectedIds);
+  assert.deepEqual(headings.map((h) => h.slug), renderedIds);
 });
 
 test('parseMarkdownWithCodeBlocks extracts mermaid, 4-backtick carousel slides with nested code, agent-embed, and plugin-card', () => {

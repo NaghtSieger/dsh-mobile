@@ -1,13 +1,19 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '../api';
 import { useAppStore } from '../store';
-import type { CustomAgentItem, FileTreeEntry, ModelInfo, ProjectItem } from '../types';
+import type {
+  AgentPresetEntry,
+  CustomAgentItem,
+  FileTreeEntry,
+  ModelInfo,
+  PermissionPresetOption,
+  ProjectItem,
+} from '../types';
 import { deriveModelBaseFamily, formatThoughtLevelLabel, workspaceBaseName } from '../utils';
 import { ResponsiveSheet } from './ui/ResponsiveSheet';
 import {
   IconCheck,
   IconChevDown,
-  IconChevRight,
   IconClose,
   IconFolder,
   IconGit,
@@ -15,7 +21,6 @@ import {
   IconPlus,
   IconRestart,
   IconSearch,
-  IconSpark,
   IconTrash,
 } from './Icons';
 
@@ -26,35 +31,59 @@ export const DEFAULT_EXECUTION_MODES = [
   { id: 'plan', name: 'Plan', description: '先制定计划经评审后再执行' },
 ];
 
-export const TURBO_EXECUTION_MODE = {
-  id: 'turbo',
-  name: '⚡ Turbo',
-  description: '全自动放行所有文件编辑与终端命令，不弹审批',
-};
+// Fallback only when neither the selected model nor the session reports effort options
+const FALLBACK_EFFORT_VALUES = ['low', 'medium', 'high', 'xhigh'];
 
-export const OFFICIAL_EFFORT_TIERS = [
-  { value: 'low', name: 'Low' },
-  { value: 'medium', name: 'Medium' },
-  { value: 'high', name: 'High' },
-  { value: 'xhigh', name: 'Extra' },
-  { value: 'max', name: 'Max' },
-];
+const EFFORT_ORDER = ['low', 'medium', 'high', 'xhigh', 'max'];
+
+function buildEffortChoices(values?: string[]): Array<{ value: string; name: string }> {
+  if (!values || values.length === 0) return [];
+  const unique = Array.from(new Set(values.map((v) => v.trim().toLowerCase()).filter(Boolean)));
+  unique.sort((a, b) => {
+    const ia = EFFORT_ORDER.indexOf(a);
+    const ib = EFFORT_ORDER.indexOf(b);
+    return (ia < 0 ? 99 : ia) - (ib < 0 ? 99 : ib);
+  });
+  return unique.map((value) => ({ value, name: formatThoughtLevelLabel(value) }));
+}
+
+const HOST_KIND_SHORT: Record<string, string> = {
+  local: '本机',
+  ssh: 'SSH',
+  'dsh-direct': 'DSH',
+  'dsh-relay': 'Relay',
+  'dsh-peer': 'Peer',
+  'ssh-tunnel': '隧道',
+};
 
 interface ModelFamilyGroup {
   familyKey: string;
+  provider?: string;
+  providerName?: string;
   displayName: string;
   primaryModel: ModelInfo;
   variants: Array<{ effort: string; model: ModelInfo }>;
   remainingPercent?: number;
   remoteAvailable?: boolean;
+  isDefault?: boolean;
 }
 
 function groupModelsByFamily(models: ModelInfo[], quotaByGroup: Map<string, number>): ModelFamilyGroup[] {
   const map = new Map<string, ModelFamilyGroup>();
 
   for (const m of models) {
-    const derived = deriveModelBaseFamily(m.id);
-    const baseKey = (m.baseId || m.family || derived.baseId || m.id).toLowerCase();
+    if (m.remoteAvailable === false) continue;
+    const providerRaw = m.provider || (m.id.includes('/') ? m.id.split('/')[0] : '');
+    const provider = providerRaw.toLowerCase();
+    const rawModelId =
+      m.baseId ||
+      (providerRaw && m.id.startsWith(`${providerRaw}/`)
+        ? m.id.slice(providerRaw.length + 1)
+        : m.id);
+    const derived = deriveModelBaseFamily(rawModelId);
+    const baseKey = (derived.baseId || m.family || rawModelId).toLowerCase();
+    // Preserve provider identity: never merge models from different providers
+    const familyKey = `${provider}/${baseKey}`;
     const effort = (m.effort || derived.effort || '').toLowerCase();
     const cleanName = m.name
       .replace(/\s*\((?:low|medium|high|xhigh|extra[- ]?high|max)\)\s*$/i, '')
@@ -64,33 +93,50 @@ function groupModelsByFamily(models: ModelInfo[], quotaByGroup: Map<string, numb
     let quotaPct = m.remainingPercent;
     if (quotaPct === undefined) {
       for (const [grpName, pct] of quotaByGroup.entries()) {
-        if (baseKey.includes(grpName) || m.name.toLowerCase().includes(grpName)) {
+        if (
+          provider === grpName ||
+          (m.providerName || '').toLowerCase().includes(grpName) ||
+          baseKey.includes(grpName) ||
+          m.name.toLowerCase().includes(grpName)
+        ) {
           quotaPct = pct;
           break;
         }
       }
     }
 
-    let group = map.get(baseKey);
+    let group = map.get(familyKey);
     if (!group) {
       group = {
-        familyKey: baseKey,
+        familyKey,
+        provider: providerRaw || undefined,
+        providerName: m.providerName || providerRaw || undefined,
         displayName: cleanName || m.name,
         primaryModel: m,
         variants: [],
         remainingPercent: quotaPct,
         remoteAvailable: m.remoteAvailable,
+        isDefault: m.isDefault,
       };
-      map.set(baseKey, group);
+      map.set(familyKey, group);
+    } else {
+      if (!group.providerName && (m.providerName || providerRaw)) {
+        group.providerName = m.providerName || providerRaw;
+      }
+      if (!group.provider && providerRaw) group.provider = providerRaw;
     }
     if (effort) {
       if (!group.variants.some((v) => v.effort === effort)) {
         group.variants.push({ effort, model: m });
       }
-      if (effort === 'high') {
+      if (effort === 'high' && !group.primaryModel.isDefault) {
         group.primaryModel = m;
       }
     } else if (group.variants.length === 0) {
+      group.primaryModel = m;
+    }
+    if (m.isDefault) {
+      group.isDefault = true;
       group.primaryModel = m;
     }
     if (group.remainingPercent === undefined && quotaPct !== undefined) {
@@ -101,9 +147,8 @@ function groupModelsByFamily(models: ModelInfo[], quotaByGroup: Map<string, numb
     }
   }
 
-  const effortOrder = ['low', 'medium', 'high', 'xhigh', 'max'];
   for (const g of map.values()) {
-    g.variants.sort((a, b) => effortOrder.indexOf(a.effort) - effortOrder.indexOf(b.effort));
+    g.variants.sort((a, b) => EFFORT_ORDER.indexOf(a.effort) - EFFORT_ORDER.indexOf(b.effort));
   }
   return Array.from(map.values());
 }
@@ -139,6 +184,10 @@ export const ModelSheet: React.FC = () => {
   const [searchQuery, setSearchQuery] = useState('');
   const [showRawIds, setShowRawIds] = useState(false);
   const [agents, setAgents] = useState<CustomAgentItem[]>([]);
+  const [hostPresets, setHostPresets] = useState<{
+    agent: AgentPresetEntry[];
+    permission: PermissionPresetOption[];
+  } | null>(null);
 
   const targetHostId =
     activeSession?.hostId ||
@@ -148,7 +197,7 @@ export const ModelSheet: React.FC = () => {
     '';
 
   const hostModels = useMemo(
-    () => (targetHostId && modelsByHost[targetHostId]?.length ? modelsByHost[targetHostId] : models),
+    () => (targetHostId ? modelsByHost[targetHostId] || [] : models),
     [targetHostId, modelsByHost, models],
   );
   const hostUsage = targetHostId && targetHostId in usageByHost ? usageByHost[targetHostId] : usage;
@@ -158,6 +207,30 @@ export const ModelSheet: React.FC = () => {
       void refreshModels(targetHostId);
     }
   }, [targetHostId, modelsByHost, refreshModels]);
+
+  useEffect(() => {
+    if (!targetHostId) {
+      setHostPresets(null);
+      return undefined;
+    }
+    let cancelled = false;
+    Promise.all([
+      api.getAgentPresets(targetHostId).catch(() => null),
+      api.getPermissionPresets(targetHostId).catch(() => null),
+    ]).then(([agentList, permissionList]) => {
+      if (cancelled) return;
+      setHostPresets({
+        agent: agentList ?? agentPresets,
+        permission: permissionList ?? permissionPresets,
+      });
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [targetHostId, agentPresets, permissionPresets]);
+
+  const effectiveAgentPresets = hostPresets?.agent ?? agentPresets;
+  const effectivePermissionPresets = hostPresets?.permission ?? permissionPresets;
 
   useEffect(() => {
     if (!targetHostId) return;
@@ -179,23 +252,36 @@ export const ModelSheet: React.FC = () => {
     activeSession?.availableModes && activeSession.availableModes.length > 0
       ? activeSession.availableModes
       : DEFAULT_EXECUTION_MODES;
-  const modes = baseModes.some((m) => m.id === 'turbo') ? baseModes : [...baseModes, TURBO_EXECUTION_MODE];
+  const modes = baseModes;
   const currentMode = activeSession?.mode || draftMode || settings.defaultMode || 'default';
 
   const thoughtConfig = activeSession?.configOptions?.find((o) => o.id === 'thought_level');
+  const currentModel = activeSession?.model || draftModel;
+  const currentModelEntry = useMemo(
+    () =>
+      hostModels.find((m) => m.id === currentModel || m.name === currentModel) ||
+      hostModels.find((m) => m.id === draftModel || m.name === draftModel) ||
+      null,
+    [hostModels, currentModel, draftModel],
+  );
   const effortChoices = useMemo(() => {
-    const base =
-      thoughtConfig?.options && thoughtConfig.options.length > 0
-        ? thoughtConfig.options.slice()
-        : OFFICIAL_EFFORT_TIERS.slice();
-    if (!base.some((o) => o.value === 'max')) {
-      base.push({ value: 'max', name: 'Max' });
+    const perModel = buildEffortChoices(currentModelEntry?.availableEfforts);
+    if (perModel.length > 0) return perModel;
+    if (thoughtConfig?.options && thoughtConfig.options.length > 0) {
+      return thoughtConfig.options.map((o) => ({
+        value: o.value,
+        name: o.name || formatThoughtLevelLabel(o.value),
+      }));
     }
-    return base;
-  }, [thoughtConfig?.options]);
+    return buildEffortChoices(FALLBACK_EFFORT_VALUES);
+  }, [currentModelEntry?.availableEfforts, thoughtConfig?.options]);
 
   const currentEffort =
-    activeSession?.thoughtLevel || thoughtConfig?.currentValue || draftThoughtLevel || 'high';
+    activeSession?.thoughtLevel ||
+    thoughtConfig?.currentValue ||
+    draftThoughtLevel ||
+    currentModelEntry?.defaultEffort ||
+    'high';
 
   const extraConfigs = (activeSession?.configOptions || []).filter(
     (opt) =>
@@ -205,8 +291,6 @@ export const ModelSheet: React.FC = () => {
       opt.options &&
       opt.options.length > 0,
   );
-  const currentModel =
-    activeSession?.model && activeSession.model !== 'Antigravity' ? activeSession.model : draftModel;
   const currentAgent = activeSession?.agent || settings.defaultAgent || '';
 
   const quotaByGroup = useMemo(() => {
@@ -217,16 +301,23 @@ export const ModelSheet: React.FC = () => {
     return map;
   }, [hostUsage]);
 
+  const routableModels = useMemo(
+    () => hostModels.filter((m) => m.remoteAvailable !== false),
+    [hostModels],
+  );
+
   const filteredModels = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    if (!q) return hostModels;
-    return hostModels.filter(
+    if (!q) return routableModels;
+    return routableModels.filter(
       (m) =>
         m.name.toLowerCase().includes(q) ||
         m.id.toLowerCase().includes(q) ||
-        (m.family || '').toLowerCase().includes(q),
+        (m.family || '').toLowerCase().includes(q) ||
+        (m.provider || '').toLowerCase().includes(q) ||
+        (m.providerName || '').toLowerCase().includes(q),
     );
-  }, [hostModels, searchQuery]);
+  }, [routableModels, searchQuery]);
 
   const familyGroups = useMemo(
     () => groupModelsByFamily(filteredModels, quotaByGroup),
@@ -250,7 +341,8 @@ export const ModelSheet: React.FC = () => {
     if (activeSession) {
       await updateSession(activeSession.id, { mode: modeId });
     } else {
-      showToast(modeId === 'turbo' ? '已设默认模式：⚡ Turbo（全自动放行）' : `已设默认模式：${modeId}`);
+      await updateSettings({ defaultMode: modeId });
+      showToast(`已设默认模式：${modeId}`);
     }
   };
 
@@ -261,6 +353,7 @@ export const ModelSheet: React.FC = () => {
     if (currentModel) {
       const { baseId } = deriveModelBaseFamily(currentModel);
       const matchingVariant = hostModels.find((m) => {
+        if (m.remoteAvailable === false) return false;
         const d = deriveModelBaseFamily(m.id);
         return d.baseId.toLowerCase() === baseId.toLowerCase() && (m.effort || d.effort) === level;
       });
@@ -270,25 +363,44 @@ export const ModelSheet: React.FC = () => {
       }
     }
 
+    // DSH session/selectModel requires the model to be sent alongside reasoningEffort;
+    // sending thoughtLevel alone is ignored by the gateway.
+    const modelForEffort =
+      reconciledModelId ||
+      currentModel ||
+      activeSession?.model ||
+      draftModel ||
+      currentModelEntry?.id ||
+      routableModels[0]?.id ||
+      '';
+
     if (activeSession) {
       await updateSession(activeSession.id, {
+        model: modelForEffort,
         thoughtLevel: level,
-        ...(reconciledModelId ? { model: reconciledModelId } : {}),
       });
     } else {
+      await updateSettings({ defaultThoughtLevel: level });
       showToast(`已设思考强度：${formatThoughtLevelLabel(level)}`);
     }
   };
 
   const handleSelectModel = async (modelId: string, explicitEffort?: string) => {
+    const targetModel = hostModels.find((m) => m.id === modelId);
+    if (targetModel?.remoteAvailable === false) {
+      showToast('该模型当前不可路由，请先配置对应 Provider 凭据', 'warning');
+      return;
+    }
     setDraftModel(modelId);
-    if (explicitEffort) setDraftThoughtLevel(explicitEffort);
+    const nextEffort = explicitEffort || targetModel?.defaultEffort;
+    if (nextEffort) setDraftThoughtLevel(nextEffort);
     if (activeSession) {
       await updateSession(activeSession.id, {
         model: modelId,
-        ...(explicitEffort ? { thoughtLevel: explicitEffort } : {}),
+        ...(nextEffort ? { thoughtLevel: nextEffort } : {}),
       });
     } else {
+      await updateSettings({ defaultModel: modelId });
       showToast(`已选模型：${modelId}`);
     }
     setOverlay(null);
@@ -345,7 +457,7 @@ export const ModelSheet: React.FC = () => {
             [
               { id: 'models', label: `模型 (${hostModels.length})` },
               { id: 'mode', label: '模式与思考' },
-              { id: 'presets', label: `DSH 预设 (${agentPresets.length})` },
+              { id: 'presets', label: `DSH 预设 (${effectiveAgentPresets.length})` },
             ] as const
           ).map((t) => {
             const on = activeTab === t.id;
@@ -370,7 +482,7 @@ export const ModelSheet: React.FC = () => {
           <div className="px-4 py-2.5 border-b g-rule space-y-2 shrink-0 bg-[var(--g-surface-2)]">
             <div className="flex items-center justify-between text-[11px] font-mono g-ink-3">
               <span>
-                可用模型家族 ({familyGroups.length} 组 / {hostModels.length})
+                可用模型家族 ({familyGroups.length} 组 / {routableModels.length})
               </span>
               <button
                 type="button"
@@ -390,6 +502,11 @@ export const ModelSheet: React.FC = () => {
                 className="w-full h-9 pl-8 pr-3 r-sm g-card text-[12.5px] g-ink-1 outline-none focus:border-[var(--g-cyan-ring)]"
               />
             </div>
+            {hostModels.length > routableModels.length && (
+              <div className="text-[10px] font-mono g-ink-4">
+                已隐藏 {hostModels.length - routableModels.length} 个不可路由模型（请先配置对应 Provider 凭据）
+              </div>
+            )}
           </div>
         )}
 
@@ -507,9 +624,9 @@ export const ModelSheet: React.FC = () => {
           {/* DSH Native Agent Presets */}
           <div className="space-y-1.5">
             <div className="text-[11px] font-mono g-ink-3">DSH AGENT PRESETS · 代理预设</div>
-            {agentPresets.length > 0 ? (
+            {effectiveAgentPresets.length > 0 ? (
               <div className="space-y-1.5">
-                {agentPresets.map((preset) => {
+                {effectiveAgentPresets.map((preset) => {
                   const active = activeSession?.agentPresetId === preset.id;
                   return (
                     <button
@@ -545,11 +662,11 @@ export const ModelSheet: React.FC = () => {
           </div>
 
           {/* DSH Permission Presets */}
-          {permissionPresets.length > 0 && (
+          {effectivePermissionPresets.length > 0 && (
             <div className="space-y-1.5">
               <div className="text-[11px] font-mono g-ink-3">PERMISSION PRESETS · 权限预设</div>
               <div className="flex flex-wrap gap-1.5">
-                {permissionPresets.map((pp) => {
+                {effectivePermissionPresets.map((pp) => {
                   const active = activeSession?.permissionPresetId === pp.id;
                   return (
                     <button
@@ -630,7 +747,7 @@ export const ModelSheet: React.FC = () => {
           {activeTab === 'models' && (
           <div className="space-y-2">
             <div className="g-card r-sm divide-y divide-[var(--g-rule)] overflow-hidden">
-              {hostModels.length === 0 ? (
+              {routableModels.length === 0 ? (
                 <div className="p-4 text-center text-xs g-ink-3">暂无模型列表，点击右上角刷新</div>
               ) : showRawIds ? (
                 filteredModels.map((m) => {
@@ -651,6 +768,12 @@ export const ModelSheet: React.FC = () => {
                         <div className="text-[10.5px] font-mono g-ink-3 truncate">
                           {m.id}
                           {m.effort ? ` · ${m.effort}` : ''}
+                        </div>
+                        <div className="flex flex-wrap items-center gap-1 mt-0.5">
+                          {(m.providerName || m.provider) && (
+                            <span className="prts-native-tag uppercase">{m.providerName || m.provider}</span>
+                          )}
+                          {m.isDefault && <span className="prts-inv">默认</span>}
                         </div>
                       </div>
                       {selected && <IconCheck className="w-4 h-4 g-cyan shrink-0" />}
@@ -702,6 +825,12 @@ export const ModelSheet: React.FC = () => {
                                 {Math.round(fam.remainingPercent)}% 配额
                               </span>
                             )}
+                            {(fam.providerName || fam.provider) && (
+                              <span className="prts-native-tag uppercase shrink-0">
+                                {fam.providerName || fam.provider}
+                              </span>
+                            )}
+                            {fam.isDefault && <span className="prts-inv shrink-0">默认</span>}
                             {fam.remoteAvailable === false && (
                               <span className="text-[9.5px] font-mono px-1.5 py-0.5 rounded bg-[var(--g-glass-card)] g-ink-4">
                                 仅本地
@@ -753,6 +882,8 @@ export const NewSessionSheet: React.FC = () => {
     projects,
     models,
     modelsByHost,
+    agentPresets,
+    permissionPresets,
     settings,
     draftModel,
     draftThoughtLevel,
@@ -762,6 +893,7 @@ export const NewSessionSheet: React.FC = () => {
     saveProject,
     deleteProject,
     refreshProjects,
+    refreshModels,
     showToast,
   } = useAppStore();
 
@@ -776,7 +908,6 @@ export const NewSessionSheet: React.FC = () => {
 
   const [hostId, setHostId] = useState(initialHost?.id || '');
   const selectedHost = hosts.find((h) => h.id === hostId) || initialHost;
-  const localHost = hosts.find((h) => h.kind === 'local') || hosts[0] || null;
 
   const [sourceTab, setSourceTab] = useState<'folders' | 'projects' | 'clone'>('folders');
   const [workspace, setWorkspace] = useState(selectedHost?.defaultWorkspaces?.[0] || '');
@@ -791,9 +922,7 @@ export const NewSessionSheet: React.FC = () => {
   const [browserEntries, setBrowserEntries] = useState<FileTreeEntry[]>([]);
   const [browserLoading, setBrowserLoading] = useState(false);
 
-  // Clone from This Computer / Git URL state (VER-04)
-  const [cloneMode, setCloneMode] = useState<'local_bundle' | 'git_url'>('local_bundle');
-  const [cloneLocalPath, setCloneLocalPath] = useState(localHost?.defaultWorkspaces?.[0] || '');
+  // Clone from Git URL state (server clone endpoint supports git_url only)
   const [cloneGitUrl, setCloneGitUrl] = useState('');
   const [cloneTargetPath, setCloneTargetPath] = useState('');
   const [cloneBranch, setCloneBranch] = useState('');
@@ -801,7 +930,7 @@ export const NewSessionSheet: React.FC = () => {
   const [cloneLog, setCloneLog] = useState('');
 
   const hostModels = useMemo(
-    () => (hostId && modelsByHost[hostId]?.length ? modelsByHost[hostId] : models),
+    () => (hostId ? modelsByHost[hostId] || [] : models).filter((m) => m.remoteAvailable !== false),
     [hostId, modelsByHost, models],
   );
 
@@ -811,10 +940,15 @@ export const NewSessionSheet: React.FC = () => {
   );
   const [mode, setMode] = useState(draftMode || settings.defaultMode || 'default');
   const [agent, setAgent] = useState(settings.defaultAgent || '');
+  const [agentPresetId, setAgentPresetId] = useState('');
+  const [permissionPresetId, setPermissionPresetId] = useState('');
+  const [hostAgentPresets, setHostAgentPresets] = useState<AgentPresetEntry[] | null>(null);
+  const [hostPermissionPresets, setHostPermissionPresets] = useState<PermissionPresetOption[] | null>(null);
   const [agents, setAgents] = useState<CustomAgentItem[]>([]);
   const [title, setTitle] = useState('');
   const [prompt, setPrompt] = useState('');
   const [creating, setCreating] = useState(false);
+  const initializedHostRef = useRef<string>('');
 
   useEffect(() => {
     if (!hostId && initialHost) {
@@ -828,11 +962,60 @@ export const NewSessionSheet: React.FC = () => {
   useEffect(() => {
     if (!hostId) return;
     void refreshProjects(hostId);
+    if (!modelsByHost[hostId]) void refreshModels(hostId);
     api
       .listAgents(hostId, workspace || undefined)
       .then((list) => setAgents(list))
       .catch(() => setAgents([]));
-  }, [hostId, workspace, refreshProjects]);
+  }, [hostId, workspace, refreshProjects, refreshModels, modelsByHost]);
+
+  useEffect(() => {
+    if (!hostId) {
+      setHostAgentPresets(null);
+      setHostPermissionPresets(null);
+      return undefined;
+    }
+    let cancelled = false;
+    Promise.all([
+      api.getAgentPresets(hostId).catch(() => null),
+      api.getPermissionPresets(hostId).catch(() => null),
+    ]).then(([agentList, permissionList]) => {
+      if (cancelled) return;
+      setHostAgentPresets(agentList);
+      setHostPermissionPresets(permissionList);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [hostId]);
+
+  const availableAgentPresets = hostAgentPresets ?? agentPresets;
+  const availablePermissionPresets = hostPermissionPresets ?? permissionPresets;
+
+  // Initialize/reset model + effort for the selected host using per-model defaults
+  useEffect(() => {
+    if (!hostId || initializedHostRef.current === hostId) return;
+    if (hostModels.length === 0) return;
+    initializedHostRef.current = hostId;
+    const preferred =
+      hostModels.find((m) => m.id === model) ||
+      hostModels.find((m) => m.isDefault) ||
+      hostModels.find((m) => m.id === (settings.defaultModel || '')) ||
+      hostModels[0];
+    if (!preferred) return;
+    setModel(preferred.id);
+    setThoughtLevel(preferred.defaultEffort || 'high');
+  }, [hostId, hostModels, model, settings.defaultModel]);
+
+  const selectedModelInfo = useMemo(
+    () => hostModels.find((m) => m.id === model) || null,
+    [hostModels, model],
+  );
+  const effortChoices = useMemo(() => {
+    const perModel = buildEffortChoices(selectedModelInfo?.availableEfforts);
+    if (perModel.length > 0) return perModel;
+    return buildEffortChoices(FALLBACK_EFFORT_VALUES);
+  }, [selectedModelInfo?.availableEfforts]);
 
   const hostProjects = useMemo(
     () =>
@@ -850,10 +1033,28 @@ export const NewSessionSheet: React.FC = () => {
     setHostId(nextId);
     setSelectedProjectId('');
     const nextHost = hosts.find((h) => h.id === nextId);
-    if (nextHost?.defaultWorkspaces?.[0]) {
-      setWorkspace(nextHost.defaultWorkspaces[0]);
-    }
+    setWorkspace(nextHost?.defaultWorkspaces?.[0] || '');
     setAdditionalDirs([]);
+    setAgentPresetId('');
+    setPermissionPresetId('');
+    // Reset model/effort from the new host's catalog
+    initializedHostRef.current = '';
+    const nextModels = (modelsByHost[nextId] || []).filter((m) => m.remoteAvailable !== false);
+    const nextModel = nextModels.find((m) => m.isDefault) || nextModels[0];
+    setModel(nextModel?.id || '');
+    setThoughtLevel(nextModel?.defaultEffort || 'high');
+  };
+
+  const handleModelChange = (nextId: string) => {
+    setModel(nextId);
+    const info = hostModels.find((m) => m.id === nextId);
+    if (info?.defaultEffort) {
+      setThoughtLevel(info.defaultEffort);
+      return;
+    }
+    if (info?.availableEfforts?.length && !info.availableEfforts.includes(thoughtLevel)) {
+      setThoughtLevel(info.availableEfforts.includes('high') ? 'high' : info.availableEfforts[0]);
+    }
   };
 
   const loadRemoteDir = async (dirPath: string) => {
@@ -910,11 +1111,7 @@ export const NewSessionSheet: React.FC = () => {
       showToast('请输入目标克隆路径', 'warning');
       return null;
     }
-    if (cloneMode === 'local_bundle' && !cloneLocalPath.trim()) {
-      showToast('请选择或输入本机仓库路径', 'warning');
-      return null;
-    }
-    if (cloneMode === 'git_url' && !cloneGitUrl.trim()) {
+    if (!cloneGitUrl.trim()) {
       showToast('请输入 Git 仓库 URL', 'warning');
       return null;
     }
@@ -922,9 +1119,9 @@ export const NewSessionSheet: React.FC = () => {
     setCloneLog('正在克隆/同步仓库到目标主机...');
     try {
       const res = await api.cloneWorkspace({
-        sourceMode: cloneMode,
-        localPath: cloneMode === 'local_bundle' ? cloneLocalPath.trim() : undefined,
-        gitUrl: cloneMode === 'git_url' ? cloneGitUrl.trim() : undefined,
+        hostId,
+        sourceMode: 'git_url',
+        gitUrl: cloneGitUrl.trim(),
         targetPath: cloneTargetPath.trim(),
         branch: cloneBranch.trim() || undefined,
       });
@@ -966,6 +1163,8 @@ export const NewSessionSheet: React.FC = () => {
         thoughtLevel: thoughtLevel || undefined,
         mode: mode || undefined,
         agent: agent || undefined,
+        agentPresetId: agentPresetId || undefined,
+        permissionPresetId: permissionPresetId || undefined,
         title: title.trim() || undefined,
         prompt: prompt.trim() || undefined,
       });
@@ -1023,7 +1222,7 @@ export const NewSessionSheet: React.FC = () => {
                     />
                     <span>{h.name}</span>
                     <span className="text-[10px] font-mono g-ink-4">
-                      {h.kind === 'local' ? 'Local' : 'SSH'}
+                      {HOST_KIND_SHORT[h.kind] || h.kind}
                     </span>
                   </button>
                 );
@@ -1081,7 +1280,7 @@ export const NewSessionSheet: React.FC = () => {
                 <input
                   value={workspace}
                   onChange={(e) => setWorkspace(e.target.value)}
-                  placeholder="/Users/raphael/Projects/agy"
+                  placeholder="~/Projects/my-app"
                   required
                   className="w-full px-2.5 py-2 r-sm g-card text-[12px] font-mono g-ink-1 outline-none focus:border-[var(--g-cyan-ring)]"
                 />
@@ -1234,75 +1433,19 @@ export const NewSessionSheet: React.FC = () => {
           )}
 
           {sourceTab === 'clone' && (
-            /* Clone from This Computer / Git URL (VER-04) */
+            /* Clone Git URL (VER-04) — server clone endpoint only supports git_url */
             <div className="g-card r-sm p-3 space-y-2.5">
-              <div className="flex items-center gap-1.5">
-                <button
-                  type="button"
-                  onClick={() => setCloneMode('local_bundle')}
-                  className={`flex-1 h-7 r-xs text-[11px] font-mono border ${
-                    cloneMode === 'local_bundle'
-                      ? 'border-[var(--g-cyan-ring)] bg-[var(--g-cyan-soft)] g-cyan font-semibold'
-                      : 'g-rule g-ink-3'
-                  }`}
-                >
-                  Clone from This Computer
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setCloneMode('git_url')}
-                  className={`flex-1 h-7 r-xs text-[11px] font-mono border ${
-                    cloneMode === 'git_url'
-                      ? 'border-[var(--g-cyan-ring)] bg-[var(--g-cyan-soft)] g-cyan font-semibold'
-                      : 'g-rule g-ink-3'
-                  }`}
-                >
-                  Clone Git URL
-                </button>
+              <div className="text-[11px] font-mono g-cyan">Clone Git URL</div>
+              <div>
+                <label className="block text-[10.5px] font-mono g-ink-3 mb-1">远程 Git 仓库 URL</label>
+                <input
+                  type="text"
+                  value={cloneGitUrl}
+                  onChange={(e) => setCloneGitUrl(e.target.value)}
+                  placeholder="git@github.com:org/repo.git 或 https://..."
+                  className="w-full h-8 px-2.5 r-xs g-card-2 border g-rule text-[11.5px] font-mono g-ink-1 outline-none"
+                />
               </div>
-
-              {cloneMode === 'local_bundle' ? (
-                <div>
-                  <label className="block text-[10.5px] font-mono g-ink-3 mb-1">本机源 Git 仓库路径</label>
-                  <input
-                    type="text"
-                    value={cloneLocalPath}
-                    onChange={(e) => setCloneLocalPath(e.target.value)}
-                    placeholder="/Users/raphael/Projects/my-repo"
-                    className="w-full h-8 px-2.5 r-xs g-card-2 border g-rule text-[11.5px] font-mono g-ink-1 outline-none"
-                  />
-                  {localHost && localHost.defaultWorkspaces.length > 0 && (
-                    <div className="flex flex-wrap gap-1 mt-1">
-                      {localHost.defaultWorkspaces.map((ws) => (
-                        <button
-                          key={ws}
-                          type="button"
-                          onClick={() => {
-                            setCloneLocalPath(ws);
-                            if (!cloneTargetPath) {
-                              setCloneTargetPath(`~/Projects/${workspaceBaseName(ws)}`);
-                            }
-                          }}
-                          className="px-1.5 py-0.5 r-xs g-card text-[10px] font-mono g-ink-3 hover:g-cyan"
-                        >
-                          {workspaceBaseName(ws)}
-                        </button>
-                      ))}
-                    </div>
-                  )}
-                </div>
-              ) : (
-                <div>
-                  <label className="block text-[10.5px] font-mono g-ink-3 mb-1">远程 Git 仓库 URL</label>
-                  <input
-                    type="text"
-                    value={cloneGitUrl}
-                    onChange={(e) => setCloneGitUrl(e.target.value)}
-                    placeholder="git@github.com:org/repo.git 或 https://..."
-                    className="w-full h-8 px-2.5 r-xs g-card-2 border g-rule text-[11.5px] font-mono g-ink-1 outline-none"
-                  />
-                </div>
-              )}
 
               <div className="grid grid-cols-3 gap-1.5">
                 <div className="col-span-2">
@@ -1349,13 +1492,13 @@ export const NewSessionSheet: React.FC = () => {
               <label className="block text-[11px] font-mono g-ink-3 mb-1">模型</label>
               <select
                 value={model}
-                onChange={(e) => setModel(e.target.value)}
+                onChange={(e) => handleModelChange(e.target.value)}
                 className="w-full h-9 px-2.5 r-sm g-card text-[12px] font-mono g-ink-1 outline-none focus:border-[var(--g-cyan-ring)]"
               >
                 <option value="">默认模型</option>
                 {hostModels.map((m) => (
                   <option key={m.id} value={m.id}>
-                    {m.name} ({m.id})
+                    {m.name} ({m.id}){m.isDefault ? ' · 默认' : ''}
                   </option>
                 ))}
               </select>
@@ -1378,10 +1521,45 @@ export const NewSessionSheet: React.FC = () => {
             </div>
           </div>
 
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+            <div>
+              <label className="block text-[11px] font-mono g-ink-3 mb-1">DSH Agent 预设 (agentPresetId)</label>
+              <select
+                value={agentPresetId}
+                onChange={(e) => setAgentPresetId(e.target.value)}
+                className="w-full h-9 px-2.5 r-sm g-card text-[12px] font-mono g-ink-1 outline-none focus:border-[var(--g-cyan-ring)]"
+              >
+                <option value="">默认预设</option>
+                {availableAgentPresets.map((preset) => (
+                  <option key={preset.id} value={preset.id}>
+                    {preset.name}
+                    {preset.isDefault ? ' (默认)' : ''}
+                    {preset.builtin ? ' · 内置' : ''}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <label className="block text-[11px] font-mono g-ink-3 mb-1">DSH 权限预设 (permissionPresetId)</label>
+              <select
+                value={permissionPresetId}
+                onChange={(e) => setPermissionPresetId(e.target.value)}
+                className="w-full h-9 px-2.5 r-sm g-card text-[12px] font-mono g-ink-1 outline-none focus:border-[var(--g-cyan-ring)]"
+              >
+                <option value="">继承默认权限</option>
+                {availablePermissionPresets.map((preset) => (
+                  <option key={preset.id} value={preset.id}>
+                    {preset.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+
           <div className="space-y-1">
             <label className="block text-[11px] font-mono g-ink-3">思考强度 (Thinking Effort)</label>
             <div className="grid grid-cols-5 gap-1">
-              {OFFICIAL_EFFORT_TIERS.map((ef) => (
+              {effortChoices.map((ef) => (
                 <button
                   key={ef.value}
                   type="button"
@@ -1401,7 +1579,7 @@ export const NewSessionSheet: React.FC = () => {
           <div className="space-y-1">
             <label className="block text-[11px] font-mono g-ink-3">执行模式 (Execution Mode)</label>
             <div className="flex flex-wrap gap-1">
-              {[...DEFAULT_EXECUTION_MODES, TURBO_EXECUTION_MODE].map((m) => (
+              {DEFAULT_EXECUTION_MODES.map((m) => (
                 <button
                   key={m.id}
                   type="button"
@@ -1449,7 +1627,7 @@ export const NewSessionSheet: React.FC = () => {
               {cloning
                 ? '正在克隆仓库...'
                 : creating
-                  ? '正在启动 ACP 会话...'
+                  ? '正在创建会话...'
                   : sourceTab === 'clone'
                     ? '克隆并启动会话'
                     : '启动会话'}
