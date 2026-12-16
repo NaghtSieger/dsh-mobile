@@ -1466,7 +1466,7 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chil
           setAuthRequired(true);
           setLastError(err instanceof Error ? err.message : '请检查服务端地址与 Token');
         } else {
-          setLastError(err instanceof Error ? err.message : '无法连接 AGY 服务端');
+          setLastError(err instanceof Error ? err.message : '无法连接 ENDLINK 服务端');
         }
         return false;
       } finally {

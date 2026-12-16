@@ -10,13 +10,21 @@ import { IconCheck, IconClose, IconCopy, IconQr } from './Icons';
 type QrTab = 'scan' | 'manual' | 'show';
 
 export const QrSheet: React.FC<{ forceModal?: boolean }> = ({ forceModal = false }) => {
-  const { conn, hosts, pairInfo, saveConnection, setOverlay, refreshPairInfo, showToast } = useAppStore();
+  const { conn, hosts, pairInfo, saveConnection, pairDshHost, setOverlay, refreshPairInfo, showToast } = useAppStore();
   const nativeApp = isNativePlatform();
+  const isDshPeerUri = (raw: string) => /^dsh-peer:\/\//i.test(raw.trim());
 
   const [tab, setTab] = useState<QrTab>(forceModal ? 'manual' : 'scan');
   const [serverUrl, setServerUrl] = useState(conn.serverUrl || '');
   const [token, setToken] = useState(conn.token || '');
   const [pasteText, setPasteText] = useState('');
+  const [pendingPeerUri, setPendingPeerUri] = useState<string>(() => {
+    try {
+      return sessionStorage.getItem('endlink_pending_peer_uri') || '';
+    } catch {
+      return '';
+    }
+  });
   const [connecting, setConnecting] = useState(false);
   const [connectError, setConnectError] = useState('');
 
@@ -27,6 +35,7 @@ export const QrSheet: React.FC<{ forceModal?: boolean }> = ({ forceModal = false
   const rafRef = useRef<number | null>(null);
   const lastScanRef = useRef(0);
   const applyPairRef = useRef<(parsed: { url?: string; token?: string }) => Promise<void>>(async () => {});
+  const handleScannedPeerRef = useRef<(rawUri: string) => Promise<void>>(async () => {});
   const [cameraState, setCameraState] = useState<'idle' | 'starting' | 'active' | 'error'>('idle');
   const [cameraError, setCameraError] = useState('');
 
@@ -115,6 +124,11 @@ export const QrSheet: React.FC<{ forceModal?: boolean }> = ({ forceModal = false
                 const imgData = ctx.getImageData(0, 0, c.width, c.height);
                 const code = jsQR(imgData.data, imgData.width, imgData.height, { inversionAttempts: 'attemptBoth' });
                 if (code?.data) {
+                  if (isDshPeerUri(code.data)) {
+                    stopCamera();
+                    void handleScannedPeerRef.current(code.data.trim());
+                    return;
+                  }
                   const parsed = parsePairingPayload(code.data);
                   if (parsed && (parsed.token || parsed.url)) {
                     stopCamera();
@@ -147,6 +161,43 @@ export const QrSheet: React.FC<{ forceModal?: boolean }> = ({ forceModal = false
     };
   }, [tab]);
 
+  const stashPendingPeer = (rawUri: string) => {
+    setPendingPeerUri(rawUri);
+    try {
+      if (rawUri) sessionStorage.setItem('endlink_pending_peer_uri', rawUri);
+      else sessionStorage.removeItem('endlink_pending_peer_uri');
+    } catch {
+      // ignore
+    }
+  };
+
+  const handleScannedPeer = async (rawUri: string) => {
+    const clean = rawUri.trim();
+    if (!forceModal && conn.token) {
+      setConnecting(true);
+      setConnectError('');
+      try {
+        const res = await pairDshHost({ input: clean });
+        if (res?.ok) {
+          stashPendingPeer('');
+          setOverlay(null);
+        } else {
+          setConnectError('DSH 宿主配对失败，请确认链接未过期后重试');
+          setTab('manual');
+        }
+      } finally {
+        setConnecting(false);
+      }
+      return;
+    }
+    stashPendingPeer(clean);
+    setPasteText('');
+    setConnectError('');
+    setTab('manual');
+    showToast('已暂存 DSH 宿主配对码，请先完成 ENDLINK 服务端登录', 'warning');
+  };
+  handleScannedPeerRef.current = handleScannedPeer;
+
   const applyParsedPair = async (parsed: { url?: string; token?: string }) => {
     setConnecting(true);
     setConnectError('');
@@ -157,7 +208,13 @@ export const QrSheet: React.FC<{ forceModal?: boolean }> = ({ forceModal = false
       setToken(nextToken);
       const ok = await saveConnection({ serverUrl: nextUrl, token: nextToken }, true);
       if (ok) {
-        showToast('扫码配对成功，正在同步会话');
+        if (pendingPeerUri) {
+          const uri = pendingPeerUri;
+          stashPendingPeer('');
+          await pairDshHost({ input: uri });
+        } else {
+          showToast('扫码配对成功，正在同步会话');
+        }
         setOverlay(null);
       } else {
         setConnectError('连接验证失败，请确认服务端在线且 Token 正确');
@@ -171,6 +228,10 @@ export const QrSheet: React.FC<{ forceModal?: boolean }> = ({ forceModal = false
 
   const handleManualConnect = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (isDshPeerUri(pasteText)) {
+      await handleScannedPeer(pasteText);
+      return;
+    }
     setConnecting(true);
     setConnectError('');
     try {
@@ -185,7 +246,13 @@ export const QrSheet: React.FC<{ forceModal?: boolean }> = ({ forceModal = false
       }
       const ok = await saveConnection({ serverUrl: nextUrl, token: nextToken }, true);
       if (ok) {
-        showToast('服务端连接成功，正在同步会话');
+        if (pendingPeerUri) {
+          const uri = pendingPeerUri;
+          stashPendingPeer('');
+          await pairDshHost({ input: uri });
+        } else {
+          showToast('服务端连接成功，正在同步会话');
+        }
         setOverlay(null);
       } else {
         setConnectError('无法验证连接，请检查服务端地址与 Token 是否正确');
@@ -222,7 +289,7 @@ export const QrSheet: React.FC<{ forceModal?: boolean }> = ({ forceModal = false
     <div
       role="dialog"
       aria-modal="true"
-      aria-label={forceModal ? '连接 AGY 服务端' : '战术扫码与配对'}
+      aria-label={forceModal ? '连接 ENDLINK 服务端' : '战术扫码与配对'}
       className="fixed inset-0 z-50 flex flex-col justify-end"
       style={{ background: 'var(--g-backdrop)', backdropFilter: 'blur(6px)', WebkitBackdropFilter: 'blur(6px)' }}
     >
@@ -235,7 +302,7 @@ export const QrSheet: React.FC<{ forceModal?: boolean }> = ({ forceModal = false
           <div className="flex items-center gap-2 relative z-10">
             <span className="prts-inv">SCAN</span>
             <span className="text-[14px] font-semibold g-ink-1">
-              {forceModal ? '连接 AGY 服务端' : '战术扫码与配对'}
+              {forceModal ? '连接 ENDLINK 服务端' : '战术扫码与配对'}
             </span>
           </div>
           {!forceModal && (
@@ -359,16 +426,36 @@ export const QrSheet: React.FC<{ forceModal?: boolean }> = ({ forceModal = false
                   onChange={(e) => {
                     const v = e.target.value;
                     setPasteText(v);
+                    if (isDshPeerUri(v)) {
+                      void handleScannedPeer(v);
+                      return;
+                    }
                     const parsed = parsePairingPayload(v);
                     if (parsed) {
                       if (parsed.url) setServerUrl(parsed.url);
                       if (parsed.token) setToken(parsed.token);
                     }
                   }}
-                  placeholder="https://xxx.ts.net/#pair=... 或 JSON"
+                  placeholder="https://xxx.ts.net:8443/#pair=... 或 dsh-peer://..."
                   className="w-full px-2.5 py-2 r-sm g-card text-[12px] font-mono g-ink-1 outline-none focus:border-[var(--g-cyan-ring)]"
                 />
               </div>
+
+              {pendingPeerUri && (
+                <div
+                  className="px-2.5 py-2 r-sm text-[11px] font-mono border space-y-1"
+                  style={{
+                    color: 'var(--g-cyan)',
+                    borderColor: 'var(--g-cyan-ring)',
+                    background: 'var(--g-cyan-soft)',
+                  }}
+                >
+                  <div>检测到 DSH 宿主配对码（dsh-peer://），已为你暂存！</div>
+                  <div className="g-ink-2">
+                    请先扫描 ENDLINK 服务端二维码（在服务端运行 <code>node scripts/show-qr.mjs</code>）或填入 Bearer Token 完成登录，登录成功后将自动接入该 DSH 宿主。
+                  </div>
+                </div>
+              )}
 
               <div>
                 <label className="block text-[11px] font-mono g-ink-3 mb-1">
@@ -377,7 +464,7 @@ export const QrSheet: React.FC<{ forceModal?: boolean }> = ({ forceModal = false
                 <input
                   value={serverUrl}
                   onChange={(e) => setServerUrl(e.target.value)}
-                  placeholder="https://raphael-precision-7920-tower.tail942687.ts.net"
+                  placeholder="https://raphael-precision-7920-tower.tail942687.ts.net:8443"
                   required={nativeApp && !pasteText.trim()}
                   className="w-full px-2.5 py-2 r-sm g-card text-[12px] font-mono g-ink-1 outline-none focus:border-[var(--g-cyan-ring)]"
                 />
