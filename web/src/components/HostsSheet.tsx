@@ -254,6 +254,13 @@ export const HostsSheet: React.FC = () => {
           >
             {pairing ? '配对中...' : '立即接入'}
           </button>
+          <button
+            type="button"
+            onClick={() => setOverlay('qr')}
+            className="g-ghost border g-rule px-2.5 h-8 text-[11.5px] font-medium g-cyan shrink-0"
+          >
+            扫码接入
+          </button>
         </div>
       </form>
 

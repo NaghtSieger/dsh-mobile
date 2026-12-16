@@ -74,7 +74,13 @@ async function startMockDshHost() {
       if (url.pathname.startsWith('/api/')) {
         const endpoint = url.pathname.slice('/api/'.length);
         const payload = body.payload ?? body;
-        rpcCalls.push({ endpoint, payload, cookie: req.headers.cookie || '' });
+        rpcCalls.push({
+          endpoint,
+          payload,
+          cookie: req.headers.cookie || '',
+          authorization: req.headers.authorization || '',
+          gatewayScope: req.headers['x-dsh-gateway-scope'] || '',
+        });
 
         const ok = (value) => {
           res.writeHead(200, { 'Content-Type': 'application/json' });
@@ -112,6 +118,17 @@ async function startMockDshHost() {
           return ok({ presets: [{ id: 'default', name: 'Default', active: true }] });
         }
         return ok({ ok: true });
+      }
+
+      if (url.pathname === '/_gateway/pair' && req.method === 'POST') {
+        if (body.code === 'CODE-58942') {
+          res.writeHead(200, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ ok: true, secret: 'gw_secret_token_9876543210' }));
+          return;
+        }
+        res.writeHead(401, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ ok: false, error: 'PAIRING_CODE_INVALID' }));
+        return;
       }
 
       res.writeHead(404);
@@ -271,6 +288,40 @@ test('Full BFF stack pairs with mock DSH host via launch URL and proxies provide
     assert.ok(
       mock.rpcCalls.some((c) => c.cookie.includes('dsh-auth-mock=mock_cookie_42')),
       'Expected BFF to attach exchanged dsh-auth cookie to RPC calls',
+    );
+
+    // 5. Verify /api/auth/tailscale & /api/auth/pair-peer enforce Tailscale header gate
+    const tsNoHeader = await fetch(`${base}/api/auth/tailscale`, { method: 'POST', body: '{}' });
+    assert.equal(tsNoHeader.status, 403);
+
+    const pairNoAuth = await fetch(`${base}/api/auth/pair-peer`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ input: `dsh-peer://pair?id=peer-58942&label=Mac+Peer&url=${encodeURIComponent(mock.baseUrl)}&code=CODE-58942` }),
+    });
+    assert.equal(pairNoAuth.status, 401);
+
+    // 6. One-step dsh-peer://pair redemption over Tailscale Serve returns token and attaches Bearer + X-DSH-Gateway-Scope
+    const pairPeerRes = await fetch(`${base}/api/auth/pair-peer`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'Tailscale-User-Login': 'raphael@example.com',
+      },
+      body: JSON.stringify({
+        input: `dsh-peer://pair?id=peer-58942&label=Mac+Peer&url=${encodeURIComponent(mock.baseUrl)}&code=CODE-58942`,
+      }),
+    });
+    assert.equal(pairPeerRes.status, 200);
+    const pairPeerData = await pairPeerRes.json();
+    assert.equal(pairPeerData.ok, true);
+    assert.equal(pairPeerData.token, token);
+    assert.equal(pairPeerData.host.id, 'peer-58942');
+    assert.ok(
+      mock.rpcCalls.some(
+        (c) => c.authorization === 'Bearer gw_secret_token_9876543210' && c.gatewayScope === 'local',
+      ),
+      'Expected gateway peer calls to send Bearer secret and X-DSH-Gateway-Scope: local',
     );
   } finally {
     gateway.shutdownAll();

@@ -1457,6 +1457,19 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         return true;
       } catch (err) {
         if (err instanceof ApiError && err.status === 401) {
+          if (!isNativePlatform()) {
+            const ts = await api.tryTailscaleAuth();
+            if (ts?.ok && ts.token && ts.token !== activeConn.token) {
+              const nextConn: ConnectionConfig = {
+                serverUrl: activeConn.serverUrl || '',
+                token: ts.token,
+              };
+              localStorage.setItem(STORAGE_CONN, JSON.stringify(nextConn));
+              api.configure(nextConn);
+              setConn(nextConn);
+              return false;
+            }
+          }
           setAuthRequired(true);
           setLastError('需要身份令牌（Token）配对连接');
         } else if (
@@ -1760,6 +1773,9 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chil
           for (const hs of res.hostStates) map[hs.hostId] = hs;
           setHostStates(map);
         }
+        if (res.ok) {
+          void refreshBootstrap();
+        }
         showToast(res.ok ? `已连接 DSH 宿主 ${res.host.name}` : `已保存宿主 ${res.host.name}，等待连接`, res.ok ? 'info' : 'warning');
         return res;
       } catch (err) {
@@ -1767,7 +1783,7 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         return null;
       }
     },
-    [showToast],
+    [showToast, refreshBootstrap],
   );
 
   const mutateGoal = useCallback(

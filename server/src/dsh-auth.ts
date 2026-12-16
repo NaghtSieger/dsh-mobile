@@ -252,7 +252,8 @@ export async function probeRelayHealth(
 }
 
 /**
- * Claim a one-time pairing code against `dsh-relay` (`POST /relay/pair`).
+ * Claim a one-time pairing code against DSH standard multi-host gateway (`POST /_gateway/pair`)
+ * or `dsh-relay` (`POST /relay/pair`), automatically falling back when one path returns 404/405.
  */
 export async function claimRelayPairingCode(
   relayUrl: string,
@@ -263,47 +264,65 @@ export async function claimRelayPairingCode(
   if (!cleanBase) {
     return { ok: false, status: 0, message: 'Invalid relay URL' };
   }
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
-  try {
-    const res = await fetch(`${cleanBase}/relay/pair`, {
-      method: 'POST',
-      redirect: 'manual',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ code: code.trim() }),
-      signal: controller.signal,
-    });
-    const text = await res.text();
-    let parsed: Record<string, unknown> = {};
+  const candidatePaths = ['/_gateway/pair', '/relay/pair'];
+  let lastFailure: RelayClaimResult = { ok: false, status: 0, message: 'Pairing failed' };
+
+  for (let i = 0; i < candidatePaths.length; i++) {
+    const p = candidatePaths[i];
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
     try {
-      parsed = JSON.parse(text) as Record<string, unknown>;
-    } catch {
-      // ignore non-json
-    }
-    if (!res.ok) {
+      const res = await fetch(`${cleanBase}${p}`, {
+        method: 'POST',
+        redirect: 'manual',
+        headers: {
+          'Content-Type': 'application/json',
+          Accept: 'application/json',
+        },
+        body: JSON.stringify({ code: code.trim() }),
+        signal: controller.signal,
+      });
+      const text = await res.text();
+      let parsed: Record<string, unknown> = {};
+      try {
+        parsed = JSON.parse(text) as Record<string, unknown>;
+      } catch {
+        // ignore non-json
+      }
+      if (res.ok) {
+        const token = String(parsed.secret ?? parsed.token ?? parsed.bearer ?? '').trim();
+        if (!token) {
+          return { ok: false, status: res.status, message: 'Pairing response did not include a token/secret' };
+        }
+        return {
+          ok: true,
+          token,
+          hostName: typeof parsed.hostName === 'string' ? parsed.hostName : undefined,
+          spkiPin: typeof parsed.spkiPin === 'string' ? parsed.spkiPin : undefined,
+        };
+      }
       const msg =
         (typeof parsed.error === 'string' && parsed.error) ||
         (typeof parsed.message === 'string' && parsed.message) ||
-        `Relay pairing failed (HTTP ${res.status})`;
-      return { ok: false, status: res.status, message: msg };
+        `Pairing failed (HTTP ${res.status})`;
+      lastFailure = { ok: false, status: res.status, message: msg };
+      // Try fallback path only if endpoint wasn't found / method not allowed
+      if (res.status !== 404 && res.status !== 405 && res.status !== 401) {
+        return lastFailure;
+      }
+      if (res.status === 401 && parsed.error === 'PAIRING_CODE_INVALID') {
+        return { ok: false, status: 401, message: '配对码已过期或无效，请在电脑端刷新二维码' };
+      }
+    } catch (err) {
+      lastFailure = {
+        ok: false,
+        status: 0,
+        message: err instanceof Error ? err.message : String(err),
+      };
+      return lastFailure;
+    } finally {
+      clearTimeout(timer);
     }
-    const token = String(parsed.token ?? parsed.bearer ?? parsed.secret ?? '').trim();
-    if (!token) {
-      return { ok: false, status: res.status, message: 'Relay pairing response did not include a token' };
-    }
-    return {
-      ok: true,
-      token,
-      hostName: typeof parsed.hostName === 'string' ? parsed.hostName : undefined,
-      spkiPin: typeof parsed.spkiPin === 'string' ? parsed.spkiPin : undefined,
-    };
-  } catch (err) {
-    return {
-      ok: false,
-      status: 0,
-      message: err instanceof Error ? err.message : String(err),
-    };
-  } finally {
-    clearTimeout(timer);
   }
+  return lastFailure;
 }

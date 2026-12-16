@@ -329,6 +329,32 @@ export class DshApiClient {
     });
   }
 
+  async tryTailscaleAuth(): Promise<{ ok: boolean; token?: string; user?: string } | null> {
+    try {
+      const serverUrl = this.getConfig().serverUrl;
+      const base = serverUrl ? serverUrl.replace(/\/+$/, '') : '';
+      const res = await fetch(`${base}/api/auth/tailscale`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: '{}',
+        credentials: 'omit',
+      });
+      if (!res.ok) return null;
+      return (await res.json()) as { ok: boolean; token?: string; user?: string };
+    } catch {
+      return null;
+    }
+  }
+
+  async pairPeerWithAutoAuth(
+    body: DshPairRequest,
+  ): Promise<DshPairResult & { token?: string; hosts?: HostConfig[]; hostStates?: HostRuntimeState[]; error?: string }> {
+    return this.request('/api/auth/pair-peer', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    });
+  }
+
   async reconnectHost(id: string): Promise<{ ok: boolean; state?: HostRuntimeState; hostStates?: HostRuntimeState[] }> {
     return this.request(`/api/hosts/${encodeURIComponent(id)}/reconnect`, { method: 'POST' });
   }

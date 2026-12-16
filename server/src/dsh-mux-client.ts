@@ -29,6 +29,7 @@ export interface DshMuxClientOptions {
   baseUrl: string;
   cookie?: string;
   authorization?: string;
+  extraHeaders?: Record<string, string>;
   connectTimeoutMs?: number;
   onSocketClose?: (code: number, reason: string) => void;
 }
@@ -73,7 +74,10 @@ export class DshMuxClient {
     this.openPromise = new Promise<void>((resolve, reject) => {
       const wsUrl = toWsMuxUrl(this.options.baseUrl);
       const origin = new URL(this.options.baseUrl).origin;
-      const headers: Record<string, string> = { Origin: origin };
+      const headers: Record<string, string> = {
+        Origin: origin,
+        ...(this.options.extraHeaders ?? {}),
+      };
       if (this.options.cookie) headers.Cookie = this.options.cookie;
       if (this.options.authorization) headers.Authorization = this.options.authorization;
 

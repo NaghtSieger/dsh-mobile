@@ -426,10 +426,14 @@ export class DshGatewayManager {
     const baseUrl = host.dshUrl.replace(/\/+$/, '');
     const start = Date.now();
     const authMode = host.authMode ?? (host.relayToken ? 'relay' : 'direct');
+    const isGatewayBearer = authMode === 'relay' || authMode === 'peer';
+    const gatewayHeaders = isGatewayBearer ? { 'X-DSH-Gateway-Scope': 'local' } : undefined;
+    let effectiveBearer: string | undefined;
 
     // Prepare credentials
-    if (authMode === 'relay') {
-      if (!host.relayToken) {
+    if (isGatewayBearer) {
+      const tok = host.relayToken || host.launchToken;
+      if (!tok) {
         this.updateHostState(ctx, {
           reachability: 'offline',
           dshAuthState: 'relay_unpaired',
@@ -438,7 +442,12 @@ export class DshGatewayManager {
         });
         return ctx;
       }
-      ctx.rpc = new DshRpcClient({ baseUrl, authorization: `Bearer ${host.relayToken}` });
+      effectiveBearer = tok;
+      ctx.rpc = new DshRpcClient({
+        baseUrl,
+        authorization: `Bearer ${tok}`,
+        extraHeaders: gatewayHeaders,
+      });
     } else {
       ctx.rpc = new DshRpcClient({ baseUrl, cookie: ctx.cookie });
       if (!ctx.cookie && host.launchToken) {
@@ -447,15 +456,13 @@ export class DshGatewayManager {
           ctx.cookie = ex.cookie;
           ctx.rpc.updateCredentials({ cookie: ex.cookie });
         } else if (ex.kind === 'refused') {
-          this.updateHostState(ctx, {
-            reachability: 'online',
-            activeRoute: baseUrl,
-            latencyMs: Date.now() - start,
-            dshAuthState: 'cookie_expired',
-            lastError: ex.message,
-            muxConnected: false,
+          // Fallback: host may be a `:58942` standard gateway that expects Bearer auth directly
+          effectiveBearer = host.launchToken;
+          ctx.rpc = new DshRpcClient({
+            baseUrl,
+            authorization: `Bearer ${host.launchToken}`,
+            extraHeaders: { 'X-DSH-Gateway-Scope': 'local' },
           });
-          return ctx;
         } else {
           this.updateHostState(ctx, {
             reachability: 'offline',
@@ -514,7 +521,8 @@ export class DshGatewayManager {
     const mux = new DshMuxClient({
       baseUrl,
       cookie: ctx.cookie,
-      authorization: authMode === 'relay' && host.relayToken ? `Bearer ${host.relayToken}` : undefined,
+      authorization: effectiveBearer ? `Bearer ${effectiveBearer}` : undefined,
+      extraHeaders: effectiveBearer ? { 'X-DSH-Gateway-Scope': 'local' } : undefined,
       onSocketClose: () => {
         if (this.shutDown) return;
         this.updateHostState(ctx, { muxConnected: false });

@@ -421,6 +421,21 @@ export class MobileHttpServer {
     return false;
   }
 
+  /**
+   * Verify that the request arrived over loopback from a local `tailscale serve` proxy
+   * carrying Tailscale's authenticated tailnet identity header (`Tailscale-User-Login`).
+   * Plain loopback requests without Tailscale Serve headers return false so unauthenticated
+   * direct access stays strictly gated.
+   */
+  private isTrustedTailscaleServeRequest(req: http.IncomingMessage): boolean {
+    if (process.env.DSH_MOBILE_TRUST_TAILSCALE === '0') return false;
+    const remote = req.socket.remoteAddress || '';
+    const isLoopback = remote === '127.0.0.1' || remote === '::1' || remote === '::ffff:127.0.0.1';
+    if (!isLoopback) return false;
+    const tsLogin = req.headers['tailscale-user-login'];
+    return typeof tsLogin === 'string' && tsLogin.trim().length > 0;
+  }
+
   private checkRateLimit(req: http.IncomingMessage): boolean {
     const ip = req.socket.remoteAddress || 'unknown';
     const now = Date.now();
@@ -729,6 +744,76 @@ export class MobileHttpServer {
     // Public health check
     if (pathname === '/api/health' && method === 'GET') {
       this.sendJson(res, 200, { ok: true, service: 'dsh-mobile', version: '1.0.0' }, req);
+      return;
+    }
+
+    // Tailscale Serve zero-friction session bootstrap (loopback + Tailscale-User-Login only)
+    if (pathname === '/api/auth/tailscale' && method === 'POST') {
+      if (!this.isTrustedTailscaleServeRequest(req)) {
+        this.sendJson(res, 403, { error: 'Tailscale identity header not present' }, req);
+        return;
+      }
+      this.sendJson(
+        res,
+        200,
+        {
+          ok: true,
+          token: this.store.getToken(),
+          user: String(req.headers['tailscale-user-login'] || '').trim(),
+        },
+        req,
+      );
+      return;
+    }
+
+    // One-step DSH peer QR pairing (works both when already authorized and over Tailscale Serve)
+    if (pathname === '/api/auth/pair-peer' && method === 'POST') {
+      const authed = this.isAuthorized(req, url) || this.isTrustedTailscaleServeRequest(req);
+      if (!authed) {
+        this.noteAuthFailure(req);
+        this.sendJson(res, 401, { error: 'Unauthorized' }, req);
+        return;
+      }
+      try {
+        const body = (await this.readBodyJson(req)) as {
+          input?: string;
+          name?: string;
+          hostId?: string;
+          pairingCode?: string;
+          platform?: 'darwin' | 'linux';
+          sshHost?: string;
+        };
+        if (!body.input || typeof body.input !== 'string') {
+          this.sendJson(res, 400, { error: 'input is required (dsh-peer:// URI or launch URL)' }, req);
+          return;
+        }
+        const result = await this.gateway.pairHost({
+          input: body.input,
+          name: body.name,
+          hostId: body.hostId,
+          pairingCode: body.pairingCode,
+          platform: body.platform,
+          sshHost: body.sshHost,
+        });
+        if (result.ok) {
+          void this.inspector.getModels(result.host).catch(() => undefined);
+          void this.inspector.getPlugins(result.host).catch(() => undefined);
+        }
+        this.sendJson(
+          res,
+          200,
+          {
+            ...result,
+            token: this.store.getToken(),
+            hosts: this.store.getHosts(),
+            hostStates: this.gateway.getAllHostStates(),
+          },
+          req,
+        );
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        this.sendJson(res, 400, { ok: false, error: msg }, req);
+      }
       return;
     }
 

@@ -14,7 +14,10 @@ export const QrSheet: React.FC<{ forceModal?: boolean }> = ({ forceModal = false
   const nativeApp = isNativePlatform();
   const isDshPeerUri = (raw: string) => /^dsh-peer:\/\//i.test(raw.trim());
 
-  const [tab, setTab] = useState<QrTab>(forceModal ? 'manual' : 'scan');
+  const canUseCamera =
+    typeof navigator !== 'undefined' &&
+    Boolean(navigator.mediaDevices && typeof navigator.mediaDevices.getUserMedia === 'function');
+  const [tab, setTab] = useState<QrTab>(forceModal && (nativeApp || !canUseCamera) ? 'manual' : 'scan');
   const [serverUrl, setServerUrl] = useState(conn.serverUrl || '');
   const [token, setToken] = useState(conn.token || '');
   const [pasteText, setPasteText] = useState('');
@@ -173,28 +176,56 @@ export const QrSheet: React.FC<{ forceModal?: boolean }> = ({ forceModal = false
 
   const handleScannedPeer = async (rawUri: string) => {
     const clean = rawUri.trim();
-    if (!forceModal && conn.token) {
-      setConnecting(true);
-      setConnectError('');
-      try {
+    setConnecting(true);
+    setConnectError('');
+    try {
+      if (!forceModal && conn.token) {
         const res = await pairDshHost({ input: clean });
         if (res?.ok) {
           stashPendingPeer('');
+          setPasteText('');
           setOverlay(null);
         } else {
-          setConnectError('DSH 宿主配对失败，请确认链接未过期后重试');
+          setConnectError(res?.state?.lastError || 'DSH 宿主配对失败，请确认二维码未过期后重试');
           setTab('manual');
         }
-      } finally {
-        setConnecting(false);
+        return;
       }
-      return;
+
+      // Not yet logged into ENDLINK: try one-step Tailscale-authenticated peer pairing + login
+      try {
+        const res = await api.pairPeerWithAutoAuth({ input: clean });
+        if (res?.token) {
+          stashPendingPeer('');
+          setPasteText('');
+          const connected = await saveConnection({ serverUrl: conn.serverUrl || '', token: res.token }, true);
+          if (connected) {
+            showToast(
+              res.ok ? `已直连 ${res.host.name}，正在同步会话` : `已保存宿主 ${res.host.name}，正在连接`,
+              res.ok ? 'info' : 'warning',
+            );
+            setOverlay(null);
+            return;
+          }
+        }
+        setConnectError(res?.state?.lastError || res?.error || 'DSH 宿主配对失败，请刷新电脑端二维码后重试');
+        setTab('manual');
+      } catch (err) {
+        const status = (err as { status?: number })?.status;
+        if (status === 401) {
+          stashPendingPeer(clean);
+          setPasteText('');
+          setConnectError('');
+          setTab('manual');
+          showToast('已暂存 DSH 宿主配对码，请先完成 ENDLINK 服务端登录', 'warning');
+          return;
+        }
+        setConnectError(err instanceof Error ? err.message : 'DSH 宿主配对失败，请刷新二维码后重试');
+        setTab('manual');
+      }
+    } finally {
+      setConnecting(false);
     }
-    stashPendingPeer(clean);
-    setPasteText('');
-    setConnectError('');
-    setTab('manual');
-    showToast('已暂存 DSH 宿主配对码，请先完成 ENDLINK 服务端登录', 'warning');
   };
   handleScannedPeerRef.current = handleScannedPeer;
 
@@ -397,11 +428,13 @@ export const QrSheet: React.FC<{ forceModal?: boolean }> = ({ forceModal = false
                 </div>
 
                 <div className="text-[11px] text-slate-200/90 mt-2.5 px-3 text-center relative z-10 bg-black/45 py-0.5 r-xs">
-                  {cameraState === 'error'
-                    ? cameraError
-                    : cameraState === 'starting'
-                      ? '正在请求后置摄像头权限...'
-                      : '对准电脑终端 `node scripts/show-qr.mjs` 生成的二维码'}
+                  {connecting
+                    ? '识别成功，正在自动配对并连接...'
+                    : cameraState === 'error'
+                      ? cameraError
+                      : cameraState === 'starting'
+                        ? '正在请求后置摄像头权限...'
+                        : '支持直接扫描 DSH 远程主机二维码（dsh-peer://）或 ENDLINK 配对码'}
                 </div>
               </div>
 

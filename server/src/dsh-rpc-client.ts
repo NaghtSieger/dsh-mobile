@@ -17,6 +17,7 @@ export interface DshRpcClientOptions {
   cookie?: string;
   authorization?: string;
   peerHostId?: string;
+  extraHeaders?: Record<string, string>;
   timeoutMs?: number;
 }
 
@@ -98,6 +99,7 @@ export class DshRpcClient {
   private cookie?: string;
   private authorization?: string;
   private readonly peerHostId?: string;
+  private readonly extraHeaders?: Record<string, string>;
   private readonly timeoutMs: number;
 
   constructor(options: DshRpcClientOptions) {
@@ -105,6 +107,7 @@ export class DshRpcClient {
     this.cookie = options.cookie;
     this.authorization = options.authorization;
     this.peerHostId = options.peerHostId;
+    this.extraHeaders = options.extraHeaders;
     this.timeoutMs = options.timeoutMs ?? 30_000;
   }
 
@@ -131,12 +134,14 @@ export class DshRpcClient {
       cookie: this.cookie,
       authorization: this.authorization,
       peerHostId,
+      extraHeaders: this.extraHeaders,
       timeoutMs: this.timeoutMs,
     });
   }
 
   private buildAuthHeaders(extra?: Record<string, string>): Record<string, string> {
     const headers: Record<string, string> = {
+      ...(this.extraHeaders ?? {}),
       ...(extra ?? {}),
     };
     if (this.cookie) headers.Cookie = this.cookie;
